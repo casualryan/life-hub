@@ -1,0 +1,34 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Set version
+        shell: bash
+        run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run dist
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${{ github.run_number }}" release/*.exe \
+            --title "Life Hub 0.1.${{ github.run_number }}" \
+            --notes "Automatic build of ${{ github.sha }}. Download the .exe below and run it to install or update." \
+            --target "${{ github.sha }}"

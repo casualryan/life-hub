@@ -1,0 +1,54 @@
+{
+  "name": "life-hub",
+  "version": "0.1.0",
+  "description": "Life Hub - a personal command center with an AI assistant and long-term memory",
+  "private": true,
+  "author": "Life Hub",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build:ui": "vite build",
+    "build:main": "node scripts/build-main.mjs",
+    "build": "npm run typecheck && npm run build:ui && npm run build:main",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win nsis --publish never",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "build": {
+    "appId": "com.lifehub.app",
+    "productName": "Life Hub",
+    "files": [
+      "dist/**",
+      "dist-electron/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true
+    },
+    "npmRebuild": false
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

@@ -1,0 +1,40 @@
+# Life Hub
+
+A full-screen personal command center for Windows with an AI assistant that keeps a searchable long-term memory of what you tell it.
+
+## Installing
+
+1. Open the [Releases page](https://github.com/casualryan/life-hub/releases) and download the newest `Life Hub Setup ….exe`.
+2. Run it. Windows may show "Windows protected your PC" because the installer is not code-signed; choose **More info → Run anyway**.
+3. On first launch, Settings opens. Paste your API key, type the exact model ID from your provider's dashboard, and press **Save and test connection**.
+
+Installing a newer release over an older one keeps all your data.
+
+## What works today
+
+- **Chat with memory.** Tell the assistant an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
+- **Nothing is lost.** Everything you type is written word-for-word to a permanent log before the model is contacted. Organized memories link back to those original words.
+- **Memory browser.** Browse by category, search by keyword and by meaning, edit or archive memories.
+- **Keys:** F11 toggles full screen.
+
+Not built yet: tasks, Google Calendar, dictation, background agents, file explorer.
+
+## Where your data lives
+
+One file: `%APPDATA%\Life Hub\lifehub.db`. Back it up by copying it. The API key is stored in it encrypted with your Windows account.
+
+Text you send in chat, plus memories the assistant looks up, are sent to the model service you configure. Nothing else leaves the computer.
+
+## For developers
+
+```bash
+npm install
+npm test          # core logic, against a stand-in model
+npm start         # build and launch
+npm run build && xvfb-run -a node scripts/e2e.mjs   # full app test (Linux)
+```
+
+- `src/core` — database, memory search, model adapter, assistant tool loop. No Electron imports; runs in plain Node.
+- `src/main` — the desktop shell and the commands the window may call.
+- `src/ui` — the React interface.
+- `scripts/mock-llm.mjs` — stand-in model service for tests and offline work.

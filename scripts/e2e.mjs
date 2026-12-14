@@ -1,0 +1,77 @@
+// End-to-end check: launches the real app against the stand-in model service,
+// connects it in Settings, saves a memory by chatting, then recalls it.
+// Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
+import { _electron as electron } from "playwright-core";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { startMockLlm } from "./mock-llm.mjs";
+
+const shots = process.argv[2];
+const mock = await startMockLlm();
+const dataDir = mkdtempSync(join(tmpdir(), "lifehub-e2e-"));
+const launch = () =>
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu"], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_WINDOWED: "1" } });
+
+let app = await launch();
+let page = await app.firstWindow();
+page.on("console", (m) => m.type() === "error" && console.log("console error:", m.text()));
+const shot = async (name) => shots && (await page.screenshot({ path: join(shots, name) }));
+
+// First run opens Settings.
+const dialog = page.getByRole("dialog", { name: "Settings" });
+await dialog.waitFor();
+await shot("1-settings.png");
+await dialog.getByLabel("API key").fill("test-key");
+await dialog.getByLabel("Model name").fill("stand-in");
+await dialog.getByLabel("Service address").fill(mock.url);
+await dialog.getByRole("button", { name: "Save and test connection" }).click();
+await dialog.getByText("Connected.").waitFor();
+await dialog.getByRole("button", { name: "Close" }).click();
+
+// Save a memory by chatting.
+const box = page.getByPlaceholder(/Message Life Hub/);
+await box.fill("I got a story idea about a guy who gets teleported to mars and it's populated by mexicans");
+await box.press("Enter");
+await page.getByText('I filed that under "story idea"').waitFor();
+await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
+await page.locator(".sidebar").getByText("story idea").waitFor();
+
+// Recall it with different words.
+await box.fill("what was that thing about the red planet?");
+await box.press("Enter");
+await page.getByText("Here's what I have").waitFor();
+await shot("2-chat.png");
+
+// Open the memory from the chat link; the original words are attached.
+await page.locator(".action.link").first().click();
+await page.getByText("Your original words").waitFor();
+await shot("3-detail.png");
+
+// The search box finds it by meaning, too.
+await page.getByPlaceholder(/Search everything/).fill("planet");
+await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
+
+// Restart: everything persisted, the key included.
+await app.close();
+app = await launch();
+page = await app.firstWindow();
+await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
+await page.getByText("Here's what I have").waitFor();
+assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reopen once configured");
+
+// A dead model service: the words are still kept and the error is readable.
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByLabel("Service address").fill("http://127.0.0.1:9/v1");
+await page.getByRole("button", { name: "Save", exact: true }).click();
+await page.getByPlaceholder(/Message Life Hub/).fill("remember the gate code is 4411");
+await page.getByPlaceholder(/Message Life Hub/).press("Enter");
+await page.getByRole("alert").filter({ hasText: "still saved to your log" }).waitFor();
+await page.getByPlaceholder(/Search everything/).fill("gate code");
+await page.locator(".card.log").filter({ hasText: "4411" }).waitFor();
+await shot("4-offline.png");
+
+await app.close();
+mock.server.close();
+console.log("E2E PASSED");
