@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
-import { OpenAICompatibleEmbedder, OpenAICompatibleModel } from "../core/llm.ts";
+import { OpenAICompatibleEmbedder, OpenAIResponsesModel } from "../core/llm.ts";
 import type { Settings, UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -55,7 +55,7 @@ function getSettings(): Settings {
 function getModel() {
   const c = config();
   if (!c.apiKey || !c.model) throw new Error("NOT_CONFIGURED");
-  return new OpenAICompatibleModel({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
+  return new OpenAIResponsesModel({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.model });
 }
 
 const memory = new Memory(db, () => {

@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/core/db.ts";
 import { Memory, ftsQuery, type Embedder } from "../src/core/memory.ts";
 import { Assistant } from "../src/core/assistant.ts";
-import { OpenAICompatibleEmbedder, OpenAICompatibleModel, type ChatModel, type LlmMessage } from "../src/core/llm.ts";
+import { OpenAICompatibleEmbedder, OpenAIResponsesModel, type ChatModel, type LlmMessage } from "../src/core/llm.ts";
 // @ts-ignore - plain JS helper
 import { fakeEmbedding, startMockLlm } from "../scripts/mock-llm.mjs";
 
@@ -141,18 +141,21 @@ describe("over the wire", () => {
     mock = await startMockLlm();
     const cfg = { baseUrl: mock.url, apiKey: "test-key" };
     const m = new Memory(db, () => new OpenAICompatibleEmbedder({ ...cfg, model: "emb" }));
-    const a = new Assistant(db, m, () => new OpenAICompatibleModel({ ...cfg, model: "chat" }));
+    const a = new Assistant(db, m, () => new OpenAIResponsesModel({ ...cfg, model: "chat" }));
     const saved = await a.handle("I got a story idea about a guy who gets teleported to mars and it's populated by mexicans");
     expect(saved.assistant.actions[0].type).toBe("saved");
     const recalled = await a.handle("what was that thing about the red planet?");
     expect(recalled.assistant.content).toContain("teleported to mars");
     expect(mock.requests.every((r: any) => r.auth === "Bearer test-key")).toBe(true);
-    const chatReq = mock.requests.find((r: any) => r.url.endsWith("/chat/completions")).body;
-    expect(chatReq.tools[0]).toMatchObject({ type: "function", function: { name: "save_memory" } });
+    const reqs = mock.requests.filter((r: any) => r.url === "/v1/responses").map((r: any) => r.body);
+    expect(reqs[0].tools[0]).toMatchObject({ type: "function", name: "save_memory", strict: false });
+    expect(reqs[0].instructions).toContain("Life Hub");
+    // The second step replays the model's own items (reasoning included) before the tool result.
+    expect(reqs[1].input.slice(-3).map((i: any) => i.type)).toEqual(["reasoning", "function_call", "function_call_output"]);
   });
 
   it("turns service errors into readable messages", async () => {
-    const model = new OpenAICompatibleModel({ baseUrl: mock.url + "/nope", apiKey: "k", model: "m" });
+    const model = new OpenAIResponsesModel({ baseUrl: mock.url + "/nope", apiKey: "k", model: "m" });
     await expect(model.complete([{ role: "user", content: "hi" }], [])).rejects.toThrow("answered 404: not found");
   });
 });

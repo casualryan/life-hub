@@ -1,5 +1,5 @@
 // A tiny stand-in for the real model service, used for automated tests and
-// offline development. It speaks the same wire format (chat completions with
+// offline development. It speaks the same wire format (the Responses API with
 // tools, and embeddings) and follows simple rules instead of thinking.
 import http from "node:http";
 
@@ -45,6 +45,29 @@ export function fakeChat(body) {
   return reply("Hello! Tell me something to remember, or ask me about something you told me before.");
 }
 
+// The Responses wire format, answered with the same rules as fakeChat.
+export function fakeResponses(body, res) {
+  const fail = (message) => { res.statusCode = 400; return { error: { message } }; };
+  const items = body.input;
+  if (!Array.isArray(items) || !items.length) return fail("input must be a non-empty array");
+  for (const t of body.tools ?? []) if (t.type !== "function" || !t.name || t.function) return fail("bad tool definition");
+  const last = items[items.length - 1];
+  let asChat;
+  if (last.type === "function_call_output") {
+    const callAt = items.findIndex((i) => i.type === "function_call" && i.call_id === last.call_id);
+    if (callAt < 0) return fail(`No tool call found for function call output with call_id ${last.call_id}.`);
+    if (items[callAt].id && items[callAt - 1]?.type !== "reasoning") return fail(`Item '${items[callAt].id}' of type 'function_call' was provided without its required 'reasoning' item.`);
+    asChat = { role: "tool", content: last.output };
+  } else if (last.role === "user") asChat = last;
+  else return fail("last input item must be a user message or a function_call_output");
+  const msg = fakeChat({ messages: [asChat] }).choices[0].message;
+  if (msg.tool_calls) {
+    const c = msg.tool_calls[0];
+    return { output: [{ type: "reasoning", id: "rs_" + c.id, summary: [] }, { type: "function_call", id: "fc_" + c.id, call_id: c.id, name: c.function.name, arguments: c.function.arguments }] };
+  }
+  return { output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: msg.content }] }] };
+}
+
 export function startMockLlm(port = 0) {
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -54,7 +77,7 @@ export function startMockLlm(port = 0) {
       const body = raw ? JSON.parse(raw) : {};
       requests.push({ url: req.url, auth: req.headers.authorization, body });
       res.setHeader("content-type", "application/json");
-      if (req.url === "/v1/chat/completions") return res.end(JSON.stringify(fakeChat(body)));
+      if (req.url === "/v1/responses") return res.end(JSON.stringify(fakeResponses(body, res)));
       if (req.url === "/v1/embeddings") {
         const input = Array.isArray(body.input) ? body.input : [body.input];
         return res.end(JSON.stringify({ data: input.map((t, index) => ({ index, embedding: fakeEmbedding(t) })) }));

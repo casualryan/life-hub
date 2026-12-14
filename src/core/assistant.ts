@@ -134,7 +134,7 @@ export class Assistant {
         const assistant = this.store("assistant", out.content.trim() || "Done.", actions);
         return { user, assistant };
       }
-      messages.push({ role: "assistant", content: out.content, toolCalls: out.toolCalls });
+      messages.push({ role: "assistant", content: out.content, toolCalls: out.toolCalls, raw: out.raw });
       for (const call of out.toolCalls) {
         let result: unknown;
         try {

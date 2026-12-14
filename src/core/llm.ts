@@ -14,12 +14,13 @@ export interface ToolCall {
 
 export type LlmMessage =
   | { role: "system" | "user"; content: string }
-  | { role: "assistant"; content: string; toolCalls?: ToolCall[] }
+  | { role: "assistant"; content: string; toolCalls?: ToolCall[]; raw?: unknown[] }
   | { role: "tool"; toolCallId: string; content: string };
 
 /** The only thing the rest of the app knows about a language model. Swap implementations freely. */
 export interface ChatModel {
-  complete(messages: LlmMessage[], tools: ToolSpec[]): Promise<{ content: string; toolCalls: ToolCall[] }>;
+  /** `raw` is the provider's own record of the reply; hand it back on the assistant message for the next step. */
+  complete(messages: LlmMessage[], tools: ToolSpec[]): Promise<{ content: string; toolCalls: ToolCall[]; raw?: unknown[] }>;
 }
 
 export interface ApiConfig {
@@ -45,33 +46,44 @@ async function post(cfg: ApiConfig, path: string, body: unknown): Promise<any> {
   return JSON.parse(text);
 }
 
-/** Talks to any service that speaks the OpenAI chat-completions format with function tools. */
-export class OpenAICompatibleModel implements ChatModel {
+/**
+ * Talks to the OpenAI Responses API (POST /responses) with function tools.
+ * Within one turn, the model's own output items (reasoning included) are
+ * replayed verbatim, which is what reasoning models require between tool calls.
+ */
+export class OpenAIResponsesModel implements ChatModel {
   constructor(private cfg: ApiConfig) {}
 
   async complete(messages: LlmMessage[], tools: ToolSpec[]) {
-    const wire = messages.map((m) => {
-      if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
-      if (m.role === "assistant" && m.toolCalls?.length) {
-        return {
-          role: "assistant",
-          content: m.content || null,
-          tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
-        };
-      }
-      return { role: m.role, content: m.content };
-    });
-    const data = await post(this.cfg, "/chat/completions", {
+    const instructions = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+    const input: unknown[] = [];
+    for (const m of messages) {
+      if (m.role === "system") continue;
+      if (m.role === "tool") input.push({ type: "function_call_output", call_id: m.toolCallId, output: m.content });
+      else if (m.role === "assistant" && m.raw) input.push(...m.raw);
+      else if (m.role === "assistant" && m.toolCalls?.length) {
+        if (m.content) input.push({ role: "assistant", content: m.content });
+        for (const c of m.toolCalls) input.push({ type: "function_call", call_id: c.id, name: c.name, arguments: c.arguments });
+      } else input.push({ role: m.role, content: m.content });
+    }
+    const data = await post(this.cfg, "/responses", {
       model: this.cfg.model,
-      messages: wire,
-      tools: tools.map((t) => ({ type: "function", function: t })),
+      ...(instructions ? { instructions } : {}),
+      input,
+      ...(tools.length ? { tools: tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters, strict: false })) } : {}),
     });
-    const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error("The model service returned an empty reply.");
-    const toolCalls: ToolCall[] = (msg.tool_calls ?? [])
-      .filter((c: any) => c?.function?.name)
-      .map((c: any) => ({ id: c.id, name: c.function.name, arguments: c.function.arguments ?? "{}" }));
-    return { content: typeof msg.content === "string" ? msg.content : "", toolCalls };
+    const output: any[] = Array.isArray(data?.output) ? data.output : [];
+    if (!output.length) throw new Error(data?.error?.message ?? "The model service returned an empty reply.");
+    const toolCalls: ToolCall[] = output
+      .filter((o) => o?.type === "function_call" && o.name)
+      .map((o) => ({ id: o.call_id, name: o.name, arguments: o.arguments ?? "{}" }));
+    const content = output
+      .filter((o) => o?.type === "message")
+      .flatMap((o) => o.content ?? [])
+      .filter((part: any) => part?.type === "output_text")
+      .map((part: any) => part.text)
+      .join("");
+    return { content, toolCalls, raw: output };
   }
 }
 
