@@ -217,6 +217,18 @@ await page.getByPlaceholder(/Search everything/).fill("planet");
 await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
 
 // Restart: everything persisted, the key included.
+// New chat: the old messages stay on screen, but Petunia is sent only what is said afterwards.
+await page.getByRole("button", { name: "New chat" }).click();
+await page.getByRole("separator").filter({ hasText: "New chat" }).waitFor();
+await box.fill("hello again");
+await box.press("Enter");
+await page.locator(".msg.assistant").last().waitFor();
+await page.waitForFunction(() => !document.querySelector(".thinking"));
+const lastAsk = mock.requests.filter((r) => r.url === "/v1/responses").at(-1).body.input;
+assert.deepEqual(lastAsk.map((i) => i.content), ["hello again"], "a new chat must not carry earlier messages");
+assert.ok(await page.locator(".msg").count() > 4, "earlier messages are still shown");
+await shot("17-newchat.png");
+
 // Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
 await box.fill("Note:");
 await page.getByRole("button", { name: "Dictate" }).click();

@@ -69,6 +69,8 @@ export interface ChatMessage {
   actions: Action[];
   /** Quick replies offered with a question from the assistant. */
   options: string[];
+  /** True on the first message of a fresh conversation (Petunia no longer sees the chat before it). */
+  startsChat?: boolean;
 }
 
 /** What the user is currently looking at, so the assistant can "see" the app. */

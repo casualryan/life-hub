@@ -194,6 +194,7 @@ const handlers: Record<string, Handler> = {
     showMain();
   },
   "chat:history": () => assistant.history(),
+  "chat:new": () => assistant.newChat(),
   "memory:list": (opts) => memory.listItems(opts ?? {}),
   "memory:search": async (query: string, opts) => ({ hits: await memory.search(String(query), opts ?? {}), semanticError: memory.lastEmbeddingError }),
   "memory:categories": () => memory.categories(),

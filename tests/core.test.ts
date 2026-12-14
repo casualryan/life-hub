@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { migrate, openDb, type Db } from "../src/core/db.ts";
 import { Memory, ftsQuery, type Embedder } from "../src/core/memory.ts";
-import { Assistant } from "../src/core/assistant.ts";
+import { CHAT_IDLE_MINUTES, Assistant } from "../src/core/assistant.ts";
 import { Changes } from "../src/core/changes.ts";
 import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
@@ -470,6 +470,79 @@ describe("files", () => {
     const big = previewFile(join(root, "big.log"));
     expect(big).toMatchObject({ kind: "text", truncated: true });
     expect((big as any).text.length).toBe(100 * 1024);
+  });
+});
+
+describe("conversations", () => {
+  function setup() {
+    const m = new Memory(db);
+    const seen: LlmMessage[][] = [];
+    let next: (() => any) | null = null;
+    const model: ChatModel = { complete: async (msgs) => { seen.push(structuredClone(msgs)); const r = next?.(); next = null; return r ?? { content: "ok", toolCalls: [] }; } };
+    const a = new Assistant(db, m, new Changes(db, m), () => model);
+    const said = () => seen.at(-1)!.filter((x) => x.role !== "system").map((x) => x.content);
+    return { a, seen, said, ask: () => (next = () => ({ content: "", toolCalls: [{ id: "q", name: "ask_user", arguments: JSON.stringify({ question: "6am or 6pm?", options: ["6am", "6pm"] }) }] })) };
+  }
+  const ageMessages = (minutes: number) => db.prepare("UPDATE messages SET created_at = ?").run(new Date(Date.now() - minutes * 60_000).toISOString());
+
+  it("carries the chat along within a conversation, and drops it after New chat", async () => {
+    const { a, said } = setup();
+    await a.handle("first thing");
+    await a.handle("second thing");
+    expect(said()).toEqual(["first thing", "ok", "second thing"]);
+    a.newChat();
+    a.newChat(); // pressing twice changes nothing
+    await a.handle("third thing");
+    expect(said()).toEqual(["third thing"]);
+    await a.handle("fourth thing");
+    expect(said()).toEqual(["third thing", "ok", "fourth thing"]);
+    const history = a.history();
+    expect(history).toHaveLength(8); // nothing is deleted from the screen
+    expect(history.filter((h) => h.startsChat).map((h) => h.content)).toEqual(["third thing"]);
+  });
+
+  it("starts fresh by itself after a quiet spell, unless a question is still waiting", async () => {
+    const { a, said, ask } = setup();
+    await a.handle("morning thought");
+    ageMessages(CHAT_IDLE_MINUTES - 5);
+    await a.handle("soon after");
+    expect(said()).toEqual(["morning thought", "ok", "soon after"]);
+    ageMessages(CHAT_IDLE_MINUTES + 5);
+    await a.handle("much later");
+    expect(said()).toEqual(["much later"]);
+
+    ask();
+    await a.handle("remind me at 6");
+    ageMessages(CHAT_IDLE_MINUTES + 5);
+    await a.handle("6pm");
+    expect(said()).toEqual(["much later", "ok", "remind me at 6", "6am or 6pm?", "6pm"]);
+  });
+
+  it("keeps the message that held the idea as the original, not the answer to a follow-up question", async () => {
+    const m = new Memory(db);
+    const replies = [
+      { content: "", toolCalls: [{ id: "1", name: "ask_user", arguments: JSON.stringify({ question: "Same story or separate?", options: ["Same story", "Separate character"] }) }] },
+      { content: "", toolCalls: [{ id: "2", name: "save_memory", arguments: JSON.stringify({ category: "character", title: "Very strong muscular man", content: "A man with big muscles who is very strong." }) }] },
+      { content: "Saved.", toolCalls: [] },
+      { content: "", toolCalls: [{ id: "3", name: "save_memory", arguments: JSON.stringify({ category: "idea", title: "Glass lighthouse", content: "A lighthouse made of glass." }) }] },
+      { content: "Saved.", toolCalls: [] },
+    ];
+    const a = new Assistant(db, m, new Changes(db, m), () => ({ complete: async () => replies.shift()! }));
+    await a.handle("story idea: a guy with big muscles, he's real strong");
+    await a.handle("Separate character");
+    const strong = m.listItems({}).find((i) => i.title.startsWith("Very strong"))!;
+    expect(m.getEntry(strong.entry_id!)!.text).toBe("story idea: a guy with big muscles, he's real strong");
+    // The next ordinary message is its own original again.
+    await a.handle("idea: a lighthouse made of glass");
+    const glass = m.listItems({}).find((i) => i.title === "Glass lighthouse")!;
+    expect(m.getEntry(glass.entry_id!)!.text).toBe("idea: a lighthouse made of glass");
+  });
+
+  it("tells the model that memories must stand alone", async () => {
+    const { a, seen } = setup();
+    await a.handle("hi");
+    expect(seen[0][0].content).toContain("Every memory must stand on its own");
+    expect(seen[0][0].content).toContain("Never put remarks meant for the user inside a memory");
   });
 });
 

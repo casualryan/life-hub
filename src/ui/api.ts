@@ -27,6 +27,7 @@ export const api = {
   captureSend: (text: string) => call<{ user: ChatMessage; assistant: ChatMessage }>("capture:send", text),
   captureHide: () => call<void>("capture:hide"),
   captureOpenHub: () => call<void>("capture:openHub"),
+  newChat: () => call<void>("chat:new"),
   history: () => call<ChatMessage[]>("chat:history"),
   list: (category: string | null) => call<Item[]>("memory:list", { category, limit: 300 }),
   search: (query: string, category: string | null) => call<{ hits: SearchHit[]; semanticError: string | null }>("memory:search", query, { category, limit: 30 }),

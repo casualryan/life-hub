@@ -279,3 +279,9 @@ body.capture-body { background: #0e1426; }
 .strip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip-dot { width: 16px; height: 16px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 700; display: grid; place-items: center; }
 .strip-error { font-size: 12.5px; color: var(--danger); white-space: nowrap; }
+
+/* Conversations */
+.chat-head .spacer { flex: 1; }
+.new-chat { font-size: 12.5px; padding: 6px 11px; }
+.chat-divider { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 6px 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.chat-divider::before, .chat-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }

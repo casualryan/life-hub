@@ -1,4 +1,4 @@
-import type { Db } from "./db.ts";
+import { kvGet, kvSet, type Db } from "./db.ts";
 import type { ChatModel, LlmMessage, ToolSpec } from "./llm.ts";
 import type { Memory } from "./memory.ts";
 import type { Changes } from "./changes.ts";
@@ -8,6 +8,8 @@ import { PROJECT_CATEGORY, type Action, type ChatMessage, type SearchHit, type U
 
 const MAX_STEPS = 8;
 const HISTORY_MESSAGES = 20;
+/** After this long without a message, the next one starts a fresh conversation. */
+export const CHAT_IDLE_MINUTES = 30;
 
 export const TOOLS: ToolSpec[] = [
   {
@@ -174,6 +176,9 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     "- Before saving, check whether it belongs to something already stored (see the related memories below, and search_memory if unsure). If it does, call add_to_memory on that memory instead of creating a new one. One message can touch several memories.",
     "- When the new thing is a distinct piece of something bigger (a character in a story, a step toward a goal, an idea inside a project), save it as its own memory with link_to pointing at the bigger thing, rather than piling it on as an addition. Plain extra detail about the same thing is an addition.",
     "- A project is a memory in the category 'project'. Create one with save_memory when the user starts or names a project; put memories into it by linking them to it.",
+    "- Every memory must stand on its own. Write titles, content and additions so they make complete sense to someone who never saw this conversation, months from now. Never use words that lean on the chat (\"separate\", \"the other one\", \"this one\", \"as discussed\", \"the new idea\"); if a relationship to another memory matters, name that memory outright (\"Not part of the rock-powered superhero story\") or leave it out. Never put remarks meant for the user inside a memory (explanations of your choices, placeholders you invented, offers of help); those belong in your reply.",
+    "- When the user answers a question you asked, act on their earlier message with the answer applied. The substance to save is in the earlier message; the answer only settles the open point and usually should not appear in the memory at all.",
+    "- You only see the current conversation, which restarts after a quiet spell or when the user starts a new chat. Anything older exists only in memory: search it rather than assuming you remember.",
     "- Only create a new memory when the subject is genuinely new. Reuse existing categories and tags so related things stay together.",
     "- When the user asks about anything they told you before (\"what was that fox idea?\"), answer from the related memories below if they clearly contain it; otherwise call search_memory, trying different wording if the first search misses. Give the full memory, including later additions. If nothing relevant is found, say so; never guess or fill in details.",
     "- Small talk and questions that are not about the user's own information need no tools.",
@@ -235,10 +240,40 @@ function hitsForModel(memory: Memory, hits: SearchHit[]) {
 export class Assistant {
   constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess) {}
 
+  /** Ids of the last message before each fresh conversation began. */
+  private chatStarts(): number[] {
+    try {
+      return JSON.parse(kvGet(this.db, "chatStarts") ?? "[]");
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Starts a fresh conversation: Petunia stops seeing the chat so far. Memories are untouched,
+   * and the old messages stay visible on screen.
+   */
+  newChat(): void {
+    const last = (this.db.prepare("SELECT MAX(id) AS id FROM messages").get() as any)?.id ?? 0;
+    const starts = this.chatStarts();
+    if (!last || starts.at(-1) === last) return;
+    kvSet(this.db, "chatStarts", JSON.stringify([...starts, last].slice(-300)));
+  }
+
+  private startFreshIfIdle(): void {
+    const last = this.db.prepare("SELECT created_at, role, options FROM messages ORDER BY id DESC LIMIT 1").get() as any;
+    if (!last) return;
+    // A question still waiting for its answer keeps the conversation open.
+    if (last.role === "assistant" && JSON.parse(last.options).length) return;
+    if (Date.now() - new Date(last.created_at).getTime() > CHAT_IDLE_MINUTES * 60_000) this.newChat();
+  }
+
   history(limit = 200): ChatMessage[] {
     const rows = this.db.prepare("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id").all(limit) as any[];
+    const starts = new Set(this.chatStarts().map((id) => id + 1));
     return rows.map((r) => ({
       ...r,
+      ...(starts.has(r.id) ? { startsChat: true } : {}),
       options: JSON.parse(r.options),
       actions: (JSON.parse(r.actions) as Action[]).map((a) => (a.changeId ? { ...a, undone: this.changes.isUndone(a.changeId) } : a)),
     }));
@@ -257,10 +292,18 @@ export class Assistant {
    * before the model is contacted, so nothing is lost if the model call fails.
    */
   async handle(text: string, ui?: UiContext, source = "chat"): Promise<{ user: ChatMessage; assistant: ChatMessage }> {
-    const prior = this.history(HISTORY_MESSAGES);
+    this.startFreshIfIdle();
+    const start = this.chatStarts().at(-1) ?? 0;
+    const prior = this.history(HISTORY_MESSAGES).filter((m) => m.id > start);
     // Look up what is already known about this message before it is logged, so it cannot match itself.
     const related = await this.memory.search(text, { limit: 6 });
     const entry = await this.memory.logEntry(text, source);
+    // When this message answers a question Petunia asked, anything saved now really comes from the
+    // message that prompted the question, so that one is kept as the memory's "original words".
+    const lastMessage = this.db.prepare("SELECT role, options FROM messages ORDER BY id DESC LIMIT 1").get() as any;
+    const answering = lastMessage?.role === "assistant" && JSON.parse(lastMessage.options).length > 0;
+    const originEntryId = (answering && Number(kvGet(this.db, "questionEntry"))) || entry.id;
+    kvSet(this.db, "questionEntry", "");
     const user = this.store("user", text);
 
     const messages: LlmMessage[] = [
@@ -289,7 +332,7 @@ export class Assistant {
             question = { text: String(args.question).trim(), options };
             result = { asked: true };
           } else {
-            result = await this.runTool(call.name, args, entry.id, actions, ui);
+            result = await this.runTool(call.name, args, originEntryId, actions, ui);
           }
         } catch (e) {
           result = { error: String((e as Error).message ?? e) };
@@ -298,6 +341,7 @@ export class Assistant {
       }
       if (question) {
         // The question ends the turn; the user's choice comes back as their next message.
+        kvSet(this.db, "questionEntry", String(originEntryId));
         const text = [out.content.trim(), question.text].filter(Boolean).join("\n\n");
         return { user, assistant: this.store("assistant", text, actions, question.options) };
       }

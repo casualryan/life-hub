@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 const CHANNELS = [
-  "chat:send", "chat:history", "capture:send", "capture:hide", "capture:openHub",
+  "chat:send", "chat:history", "chat:new", "capture:send", "capture:hide", "capture:openHub",
   "memory:list", "memory:search", "memory:categories", "memory:get", "memory:update", "memory:archive",
   "memory:linked", "links:remove", "projects:create", "change:undo",
   "tidy:list", "tidy:run", "tidy:accept", "tidy:dismiss", "briefing:get", "briefing:note",

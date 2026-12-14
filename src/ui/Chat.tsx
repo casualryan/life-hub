@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, type Action, type ChatMessage, type FilePlan, type UiContext } from "./api.ts";
 import { friendly } from "./util.ts";
 import { addWords, MicButton } from "./Dictation.tsx";
@@ -28,6 +28,7 @@ export function Chat(props: Props) {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending, error]);
 
+  const [fresh, setFresh] = useState(false); // "New chat" was pressed and nothing has been said since
   const send = async (quick?: string) => {
     const t = (quick ?? text).trim();
     if (!t || pending) return;
@@ -35,6 +36,7 @@ export function Chat(props: Props) {
     setCustom(null);
     setError(null);
     setPending(t);
+    setFresh(false);
     try {
       await api.send(t, props.ui);
     } catch (e) {
@@ -61,6 +63,13 @@ export function Chat(props: Props) {
       <div className="chat-head">
         <span className="avatar" aria-hidden="true">P</span>
         <div><div className="chat-name">Petunia</div><div className="chat-sees">Sees the {props.ui.view === "project" ? "open project" : props.ui.view === "tidy" ? "tidy-up page" : `${props.ui.view} tab`}</div></div>
+        <span className="spacer" />
+        <button
+          className="ghost outlined new-chat"
+          title="Start fresh: Petunia stops looking at the chat so far. Her memories are not affected."
+          disabled={!!pending || messages.length === 0 || fresh}
+          onClick={async () => { await api.newChat(); setFresh(true); setMessages(await api.history()); }}
+        >New chat</button>
       </div>
       <div className="messages">
         {messages.length === 0 && !pending && (
@@ -70,7 +79,9 @@ export function Chat(props: Props) {
           </div>
         )}
         {messages.map((m, index) => (
-          <div key={m.id} className={"msg " + m.role}>
+          <Fragment key={m.id}>
+          {m.startsChat && <div className="chat-divider" role="separator">New chat</div>}
+          <div className={"msg " + m.role}>
             {m.role === "assistant" ? <Rich className="bubble" text={m.content} /> : <div className="bubble">{m.content}</div>}
             {m.options.length > 0 && index === messages.length - 1 && !pending && (
               <div className="options">
@@ -94,6 +105,7 @@ export function Chat(props: Props) {
               </div>
             ))}
           </div>
+          </Fragment>
         ))}
         {pending && (
           <>
@@ -107,6 +119,7 @@ export function Chat(props: Props) {
             {error.includes("Settings") && <button className="ghost" onClick={props.onOpenSettings}>Open Settings</button>}
           </div>
         )}
+        {fresh && messages.length > 0 && <div className="chat-divider" role="separator">New chat</div>}
         <div ref={bottom} />
       </div>
       <div className="composer">
