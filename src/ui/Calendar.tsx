@@ -94,7 +94,8 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
         <li>Go to <b>console.cloud.google.com</b> and create a project (any name, e.g. "Life Hub").</li>
         <li>Search for <b>Google Calendar API</b> and press <b>Enable</b>.</li>
         <li>Open <b>Google Auth Platform</b> (or "OAuth consent screen") and press Get started: app name "Life Hub", your email, audience <b>External</b>.</li>
-        <li>Under <b>Audience</b>, press <b>Publish app</b> so it says "In production". Otherwise Google signs you out every 7 days.</li>
+        <li>Under <b>Branding</b>, set the home page to <b>https://github.com/casualryan/life-hub</b> and the privacy policy to <b>https://github.com/casualryan/life-hub/blob/main/PRIVACY.md</b>, and add <b>github.com</b> as an authorized domain.</li>
+        <li>Under <b>Audience</b>, press <b>Publish app</b> so it says "In production". Otherwise Google signs you out every 7 days. If it won't publish, add your own email under Test users instead and reconnect weekly.</li>
         <li>Under <b>Clients</b>, create a client of type <b>Desktop app</b>. Copy its Client ID and Client secret into the boxes below.</li>
         <li>Press Connect. Google will warn that the app isn't verified, because it's your own: choose <b>Advanced</b>, then <b>Go to Life Hub</b>, then allow calendar access.</li>
       </ol>
