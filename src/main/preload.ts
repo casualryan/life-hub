@@ -10,7 +10,7 @@ const CHANNELS = [
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
   "dictation:transcribe", "apps:list", "apps:activate",
   "tasks:list", "tasks:add", "tasks:update", "tasks:remove",
-  "calendar:status", "calendar:setClient", "calendar:connect", "calendar:disconnect", "calendar:events", "calendar:deleteEvent", "calendar:open",
+  "calendar:status", "calendar:setClient", "calendar:connect", "calendar:chooseKey", "calendar:connectService", "calendar:disconnect", "calendar:events", "calendar:deleteEvent", "calendar:open",
   "update:check", "update:install",
   "settings:get", "settings:set", "settings:test",
   "window:minimize", "window:toggleFullscreen", "window:close",

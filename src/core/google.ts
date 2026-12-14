@@ -1,6 +1,6 @@
 // Google Calendar: sign-in (OAuth for desktop apps, with PKCE and a loopback redirect) and events
 // on the user's main calendar. Talks to Google directly with the user's own client ID.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createSign, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
 export interface GoogleEndpoints {
@@ -22,6 +22,33 @@ export interface GoogleClient {
 export interface TokenStore {
   load(): string | null;
   save(refreshToken: string | null): void;
+}
+
+/** A Google "service account": a robot account the user shares their calendar with. */
+export interface ServiceAccount {
+  email: string;
+  privateKey: string;
+  /** The calendar it was given access to (usually the user's Gmail address). Empty until connected. */
+  calendarId: string;
+}
+
+export interface ServiceStore {
+  load(): ServiceAccount | null;
+  save(account: ServiceAccount | null): void;
+}
+
+/** Reads the key file Google lets you download for a service account. */
+export function parseServiceKey(json: string): { email: string; privateKey: string } {
+  let k: any;
+  try {
+    k = JSON.parse(json);
+  } catch {
+    throw new Error("That file is not a Google key file. Choose the .json file Google downloaded when you created the key.");
+  }
+  if (k?.type !== "service_account" || !k.client_email || !/BEGIN PRIVATE KEY/.test(k.private_key ?? "")) {
+    throw new Error(k?.installed || k?.web ? "That is an OAuth client file, not a service account key. Create the key under Service Accounts → Keys." : "That file is not a service account key. Choose the .json file Google downloaded when you created the key.");
+  }
+  return { email: String(k.client_email), privateKey: String(k.private_key) };
 }
 
 export interface CalEvent {
@@ -100,15 +127,93 @@ export class GoogleCalendar {
     private store: TokenStore,
     private endpoints: GoogleEndpoints = GOOGLE,
     private timeZone: () => string = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    private service: ServiceStore = { load: () => null, save: () => {} },
   ) {}
 
+  /** The robot account in use, once its calendar access has been confirmed. */
+  private robot(): ServiceAccount | null {
+    const s = this.service.load();
+    return s?.calendarId ? s : null;
+  }
+
   get connected(): boolean {
-    return !!this.client() && !!this.store.load();
+    return !!this.robot() || (!!this.client() && !!this.store.load());
+  }
+
+  get mode(): "service" | "signin" | null {
+    return this.robot() ? "service" : this.connected ? "signin" : null;
   }
 
   disconnect(): void {
     this.store.save(null);
+    const s = this.service.load();
+    if (s) this.service.save({ ...s, calendarId: "" }); // keep the key so reconnecting is one step
     this.access = null;
+  }
+
+  /** Remembers a service account key. Its calendar still has to be shared and connected. */
+  setServiceKey(json: string): string {
+    const key = parseServiceKey(json);
+    this.service.save({ ...key, calendarId: "" });
+    this.access = null;
+    return key.email;
+  }
+
+  /** Confirms the robot account can reach the user's calendar, then starts using it. */
+  async connectService(calendarId: string): Promise<void> {
+    const key = this.service.load();
+    if (!key) throw new Error("Choose the service account key file first.");
+    const id = calendarId.trim();
+    if (!id) throw new Error("Enter your calendar's address (usually your Gmail address).");
+    const trial: ServiceAccount = { ...key, calendarId: id };
+    this.access = null;
+    const token = await this.serviceToken(trial);
+    let res: Response;
+    try {
+      res = await fetch(`${this.endpoints.api}/calendars/${encodeURIComponent(id)}/events?maxResults=1`, { headers: { authorization: `Bearer ${token}` } });
+    } catch {
+      throw new Error("Couldn't reach Google Calendar. Check your internet connection.");
+    }
+    if (res.status === 404) throw new Error(`Google has no calendar "${id}" that is shared with ${key.email}. Check the address, and that you shared the calendar with that exact email.`);
+    if (!res.ok) {
+      const msg = String(((await res.json().catch(() => ({}))) as any)?.error?.message ?? res.status);
+      if (res.status === 403 && /has not been used|disabled/i.test(msg)) throw new Error("The Google Calendar API is not switched on in your Google Cloud project. Enable it there, wait a minute, and try again.");
+      throw new Error(`Google Calendar answered with an error: ${msg}`);
+    }
+    // Reading works. Changing needs the "Make changes to events" permission; check it now rather than at the first booking.
+    const probe = await fetch(`${this.endpoints.api}/calendars/${encodeURIComponent(id)}/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ summary: "Life Hub connection check", ...toGoogleTimes(new Date(Date.now() + 3600_000).toISOString(), null, this.timeZone()) }),
+    });
+    if (probe.status === 403) throw new Error(`${key.email} can see your calendar but not change it. In Google Calendar's sharing settings, set its permission to "Make changes to events".`);
+    if (probe.ok) {
+      const made: any = await probe.json();
+      await fetch(`${this.endpoints.api}/calendars/${encodeURIComponent(id)}/events/${encodeURIComponent(made.id)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
+    }
+    this.service.save(trial);
+  }
+
+  private async serviceToken(s: ServiceAccount): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    const enc = (o: object) => b64url(Buffer.from(JSON.stringify(o)));
+    const unsigned = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({ iss: s.email, scope: CALENDAR_SCOPE, aud: this.endpoints.token, iat: now, exp: now + 3600 })}`;
+    let signature: string;
+    try {
+      signature = b64url(createSign("RSA-SHA256").update(unsigned).sign(s.privateKey));
+    } catch {
+      throw new Error("The service account key could not be used. Download a fresh key file and choose it again.");
+    }
+    let res: Response;
+    try {
+      res = await fetch(this.endpoints.token, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: `${unsigned}.${signature}` }) });
+    } catch {
+      throw new Error("Couldn't reach Google. Check your internet connection.");
+    }
+    const data: any = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error === "invalid_grant" ? "Google rejected the service account key. It may have been deleted in the Cloud console; create a new key and choose it again." : `Google sign-in failed: ${data.error_description ?? data.error ?? res.status}`);
+    this.access = { token: data.access_token, expires: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+    return data.access_token;
   }
 
   /**
@@ -176,6 +281,8 @@ export class GoogleCalendar {
 
   private async token(): Promise<string> {
     if (this.access && this.access.expires - 60_000 > Date.now()) return this.access.token;
+    const robot = this.robot();
+    if (robot) return this.serviceToken(robot);
     const client = this.client();
     const refresh = this.store.load();
     if (!client || !refresh) throw new NotConnected();
@@ -207,7 +314,9 @@ export class GoogleCalendar {
     return data;
   }
 
-  private static eventPath = (id?: string) => "/calendars/primary/events" + (id ? "/" + encodeURIComponent(id) : "");
+  private eventPath(id?: string): string {
+    return `/calendars/${encodeURIComponent(this.robot()?.calendarId || "primary")}/events` + (id ? "/" + encodeURIComponent(id) : "");
+  }
 
   /** Events that overlap the given span, in order. Repeating events come back as separate occurrences. */
   async listEvents(from: Date, to: Date): Promise<CalEvent[]> {
@@ -215,7 +324,7 @@ export class GoogleCalendar {
     let pageToken = "";
     for (let page = 0; page < 10; page++) {
       const q = new URLSearchParams({ timeMin: from.toISOString(), timeMax: to.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "250", ...(pageToken ? { pageToken } : {}) });
-      const data = await this.call("GET", `${GoogleCalendar.eventPath()}?${q}`);
+      const data = await this.call("GET", `${this.eventPath()}?${q}`);
       for (const g of data.items ?? []) if (g.status !== "cancelled" && g.start) out.push(fromGoogle(g));
       pageToken = data.nextPageToken ?? "";
       if (!pageToken) break;
@@ -224,7 +333,7 @@ export class GoogleCalendar {
   }
 
   async getEvent(id: string): Promise<CalEvent> {
-    return fromGoogle(await this.call("GET", GoogleCalendar.eventPath(id)));
+    return fromGoogle(await this.call("GET", this.eventPath(id)));
   }
 
   async createEvent(input: EventInput): Promise<CalEvent> {
@@ -232,7 +341,7 @@ export class GoogleCalendar {
     if (!title) throw new Error("An event needs a title.");
     if (!input.start) throw new Error("An event needs a start.");
     const body = { summary: title, location: input.location ?? "", description: input.description ?? "", ...toGoogleTimes(String(input.start), input.end, this.timeZone()) };
-    return fromGoogle(await this.call("POST", GoogleCalendar.eventPath(), body));
+    return fromGoogle(await this.call("POST", this.eventPath(), body));
   }
 
   async updateEvent(id: string, patch: EventInput): Promise<CalEvent> {
@@ -254,10 +363,10 @@ export class GoogleCalendar {
       } else if (end === null) end = cur.end;
       Object.assign(body, toGoogleTimes(start, end, this.timeZone()));
     }
-    return fromGoogle(await this.call("PATCH", GoogleCalendar.eventPath(id), body));
+    return fromGoogle(await this.call("PATCH", this.eventPath(id), body));
   }
 
   async deleteEvent(id: string): Promise<void> {
-    await this.call("DELETE", GoogleCalendar.eventPath(id));
+    await this.call("DELETE", this.eventPath(id));
   }
 }

@@ -7,7 +7,7 @@ export type OpenAppInfo = OpenApp & { icon: string | null };
 import type { Task, TaskInput } from "../core/tasks.ts";
 import type { CalEvent } from "../core/google.ts";
 export type { CalEvent, Task, TaskInput };
-export interface CalStatus { connected: boolean; clientId: string; hasSecret: boolean }
+export interface CalStatus { connected: boolean; mode: "service" | "signin" | null; serviceEmail: string; calendarId: string; clientId: string; hasSecret: boolean }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -75,6 +75,8 @@ export const api = {
   calStatus: () => call<CalStatus>("calendar:status"),
   calSetClient: (c: { clientId: string; clientSecret?: string }) => call<CalStatus>("calendar:setClient", c),
   calConnect: () => call<CalStatus>("calendar:connect"),
+  calChooseKey: () => call<CalStatus>("calendar:chooseKey"),
+  calConnectService: (calendarId: string) => call<CalStatus>("calendar:connectService", calendarId),
   calDisconnect: () => call<CalStatus>("calendar:disconnect"),
   calEvents: (from: Date, to: Date) => call<CalEvent[]>("calendar:events", from.toISOString(), to.toISOString()),
   calDeleteEvent: (id: string) => call<void>("calendar:deleteEvent", id),

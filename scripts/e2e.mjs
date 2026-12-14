@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 // End-to-end check: launches the real app against the stand-in model service,
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
@@ -24,8 +25,12 @@ const FAKE_APPS = JSON.stringify([
   { pid: 4242, name: "notepad", title: "notes.txt - Notepad", path: null },
   { pid: 7, name: "TextInputHost", title: "Windows Input Experience", path: null },
 ]);
+const robotKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "key.json");
+writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
+mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -178,6 +183,7 @@ await page.locator(".action").filter({ hasText: "Added task: Get lunch before th
 await page.waitForFunction(() => !document.querySelector(".cal-tasks").textContent.includes("Get lunch"));
 // Connect Google (the stand-in "clicks Allow"), then the same request books the event too.
 await page.getByRole("button", { name: "Set up" }).click();
+await page.getByRole("button", { name: "Sign in with Google instead" }).click();
 await page.getByLabel("Client ID").fill("test-client.apps.googleusercontent.com");
 await page.getByLabel("Client secret").fill("wrong-secret");
 await page.getByRole("button", { name: "Connect", exact: true }).click();
@@ -199,6 +205,23 @@ await page.waitForFunction(() => !document.querySelector(".cal-tasks").textConte
 await page.locator(".action").filter({ hasText: "Added to calendar: Dentist" }).last().getByRole("button", { name: "Undo" }).click();
 await page.waitForFunction(() => !document.querySelector(".agenda").textContent.includes("Dentist"));
 assert.equal(mock.state.google.events.length, 0, "undo removes the event from Google");
+
+// The other way to connect: a robot account that the calendar is shared with.
+await page.getByRole("button", { name: "Disconnect" }).click();
+await page.getByRole("button", { name: "Set up" }).click();
+await page.getByRole("button", { name: "Choose key file" }).click();
+await page.getByText("life-hub@test-project.iam.gserviceaccount.com").waitFor();
+await page.getByLabel("Your calendar's address").fill("me@example.com");
+await page.getByRole("button", { name: "Connect", exact: true }).click();
+await page.getByRole("alert").filter({ hasText: "shared with life-hub@test-project.iam.gserviceaccount.com" }).waitFor();
+await shot("19-robot.png");
+mock.state.google.service.sharedCalendar = "me@example.com"; // "the user shares their calendar"
+await page.getByRole("button", { name: "Connect", exact: true }).click();
+await page.getByText("Google Calendar connected (me@example.com)").waitFor();
+await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
+await box.press("Enter");
+await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).waitFor();
+assert.equal(mock.state.google.events.length, 1);
 
 // Files: browse, preview, search, pin.
 await tab("Files");

@@ -75,6 +75,21 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
     setBusy(false);
   };
 
+  const [way, setWay] = useState<"service" | "signin">("service");
+  const [calendarId, setCalendarId] = useState(status.calendarId);
+  const [copied, setCopied] = useState(false);
+  const run = async (fn: () => Promise<CalStatus>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onStatus(await fn());
+    } catch (e) {
+      setError((e as Error).message);
+      onStatus(await api.calStatus());
+    }
+    setBusy(false);
+  };
+
   if (!open) {
     return (
       <div className="connect-card">
@@ -86,16 +101,51 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
       </div>
     );
   }
+  if (way === "service") {
+    return (
+      <div className="connect-card open">
+        <div className="connect-title">Connect Google Calendar</div>
+        <p className="hint">Life Hub gets its own "robot" Google account, and you share your calendar with it like you would with a person. About five minutes, once, and it never signs out.</p>
+        <ol className="steps">
+          <li>At <b>console.cloud.google.com</b>, in your project, make sure the <b>Google Calendar API</b> is enabled.</li>
+          <li>Open <b>IAM &amp; Admin → Service Accounts</b> and press <b>Create service account</b>. Name it "life-hub", then press <b>Done</b> (skip the optional steps).</li>
+          <li>Click the new account, open <b>Keys</b>, then <b>Add key → Create new key → JSON</b>. A file downloads.</li>
+          <li>
+            Choose that file here: <button className="ghost outlined" disabled={busy} onClick={() => run(api.calChooseKey)}>{status.serviceEmail ? "Choose a different key file" : "Choose key file"}</button>
+            {status.serviceEmail && (
+              <div className="robot">
+                <span>Robot account: <b>{status.serviceEmail}</b></span>
+                <button className="ghost outlined" onClick={() => { void navigator.clipboard.writeText(status.serviceEmail); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+              </div>
+            )}
+          </li>
+          <li>At <b>calendar.google.com</b>, open <b>Settings</b>, click your calendar in the left list, and under <b>Shared with</b> (or "Share with specific people") add the robot account's email with the permission <b>Make changes to events</b>.</li>
+          <li>Enter your calendar's address below (for your main calendar, that is your Gmail address) and press Connect.</li>
+        </ol>
+        <div className="form">
+          <label>Your calendar's address
+            <input value={calendarId} onChange={(e) => setCalendarId(e.target.value)} placeholder="you@gmail.com" />
+          </label>
+        </div>
+        {error && <div className="error" role="alert">{error}</div>}
+        <div className="row">
+          <button className="primary" disabled={busy || !status.serviceEmail || !calendarId.trim()} onClick={() => run(() => api.calConnectService(calendarId))}>{busy ? "Checking…" : "Connect"}</button>
+          <button className="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</button>
+          <div className="spacer" />
+          <button className="link" onClick={() => { setWay("signin"); setError(null); }}>Sign in with Google instead</button>
+        </div>
+        <p className="hint">The key file is a password for the robot account. Life Hub stores it encrypted on this computer; you can delete the downloaded file afterwards. The robot can only reach calendars you share with it.</p>
+      </div>
+    );
+  }
   return (
     <div className="connect-card open">
-      <div className="connect-title">Connect Google Calendar</div>
-      <p className="hint">Google requires each personal app to have its own free "client ID". This takes about ten minutes, once. In your browser, signed in to Google:</p>
+      <div className="connect-title">Sign in with Google</div>
+      <p className="hint">The other way to connect. It needs Google's consent screen set up, and unless Google lets you publish the app it signs out every 7 days.</p>
       <ol className="steps">
-        <li>Go to <b>console.cloud.google.com</b> and create a project (any name, e.g. "Life Hub").</li>
-        <li>Search for <b>Google Calendar API</b> and press <b>Enable</b>.</li>
-        <li>Open <b>Google Auth Platform</b> (or "OAuth consent screen") and press Get started: app name "Life Hub", your email, audience <b>External</b>.</li>
-        <li>Under <b>Branding</b>, set the home page to <b>https://github.com/casualryan/life-hub</b> and the privacy policy to <b>https://github.com/casualryan/life-hub/blob/main/PRIVACY.md</b>, and add <b>github.com</b> as an authorized domain.</li>
-        <li>Under <b>Audience</b>, press <b>Publish app</b> so it says "In production". Otherwise Google signs you out every 7 days. If it won't publish, add your own email under Test users instead and reconnect weekly.</li>
+        <li>At <b>console.cloud.google.com</b>, enable the <b>Google Calendar API</b> in your project.</li>
+        <li>Open <b>Google Auth Platform</b> and set it up: app name "Life Hub", your email, audience <b>External</b>.</li>
+        <li>Under <b>Audience</b>, add your own email under <b>Test users</b> (or press <b>Publish app</b> if Google allows it).</li>
         <li>Under <b>Clients</b>, create a client of type <b>Desktop app</b>. Copy its Client ID and Client secret into the boxes below.</li>
         <li>Press Connect. Google will warn that the app isn't verified, because it's your own: choose <b>Advanced</b>, then <b>Go to Life Hub</b>, then allow calendar access.</li>
       </ol>
@@ -111,6 +161,8 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
       <div className="row">
         <button className="primary" disabled={busy || !clientId.trim() || (!secret.trim() && !status.hasSecret)} onClick={connect}>{busy ? "Waiting for Google in your browser…" : "Connect"}</button>
         <button className="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</button>
+        <div className="spacer" />
+        <button className="link" onClick={() => { setWay("service"); setError(null); }}>Use a robot account instead</button>
       </div>
       <p className="hint">Both values are stored encrypted on this computer and only ever sent to Google.</p>
     </div>
@@ -169,7 +221,7 @@ export function CalendarView({ version, onChanged }: { version: number; onChange
         </div>
         <div className="cal-range">
           {from.toLocaleDateString(undefined, { month: "long", day: "numeric" })} – {addDays(to, -1).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}
-          {status.connected && <> · Google Calendar connected <button className="link" onClick={async () => setStatus(await api.calDisconnect())}>Disconnect</button></>}
+          {status.connected && <> · Google Calendar connected{status.mode === "service" ? ` (${status.calendarId})` : ""} <button className="link" onClick={async () => setStatus(await api.calDisconnect())}>Disconnect</button></>}
         </div>
         {!status.connected && <ConnectGoogle status={status} onStatus={(s) => { setStatus(s); onChanged(); }} />}
         {error && <div className="error" role="alert">{error}</div>}

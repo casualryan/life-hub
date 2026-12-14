@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createVerify } from "node:crypto";
 // A tiny stand-in for the real model service, used for automated tests and
 // offline development. It speaks the same wire format (the Responses API with
 // tools, and embeddings) and follows simple rules instead of thinking.
@@ -160,6 +160,18 @@ function fakeGoogle(req, res, g) {
     if (url.pathname === "/google/token") {
       const f = new URLSearchParams(raw);
       g.tokenRequests.push(Object.fromEntries(f));
+      if (f.get("grant_type") === "urn:ietf:params:oauth:grant-type:jwt-bearer") {
+        // A service account proves itself with a statement signed by its private key.
+        const [h, c, sig] = (f.get("assertion") ?? "").split(".");
+        const claims = JSON.parse(Buffer.from(c ?? "", "base64url").toString() || "{}");
+        const now = Date.now() / 1000;
+        const good = g.service && claims.iss === g.service.email && /calendar\.events$/.test(claims.scope ?? "") && claims.aud === `http://${req.headers.host}/google/token` && claims.exp > now && claims.exp - claims.iat <= 3600 &&
+          createVerify("RSA-SHA256").update(`${h}.${c}`).verify(g.service.publicKey, Buffer.from(sig ?? "", "base64url"));
+        if (!good) return json(400, { error: "invalid_grant" });
+        const access_token = "sa-" + (g.serviceTokens.size + 1);
+        g.serviceTokens.add(access_token);
+        return json(200, { access_token, expires_in: 3600, token_type: "Bearer" });
+      }
       if (f.get("client_id") !== "test-client.apps.googleusercontent.com" || f.get("client_secret") !== "test-secret") return json(401, { error: "invalid_client" });
       const issue = (extra) => { const access_token = "at-" + (g.accessTokens.size + 1); g.accessTokens.add(access_token); return json(200, { access_token, expires_in: 3600, token_type: "Bearer", ...extra }); };
       if (f.get("grant_type") === "authorization_code") {
@@ -172,14 +184,22 @@ function fakeGoogle(req, res, g) {
       if (f.get("grant_type") === "refresh_token") return f.get("refresh_token") === g.refreshToken ? issue({}) : json(400, { error: "invalid_grant" });
       return json(400, { error: "unsupported_grant_type" });
     }
-    const m = /^\/google\/calendar\/v3\/calendars\/primary\/events(?:\/([^/]+))?$/.exec(url.pathname);
+    const m = /^\/google\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(url.pathname);
     if (!m) return json(404, { error: { message: "not found" } });
-    if (!g.accessTokens.has((req.headers.authorization ?? "").replace("Bearer ", ""))) return json(401, { error: { message: "Invalid Credentials" } });
-    const id = m[1] && decodeURIComponent(m[1]);
+    const bearer = (req.headers.authorization ?? "").replace("Bearer ", "");
+    const calendarId = decodeURIComponent(m[1]);
+    if (g.serviceTokens.has(bearer)) {
+      // A robot account only reaches a calendar that was shared with it, and only changes it with the right permission.
+      if (!g.service.sharedCalendar || calendarId !== g.service.sharedCalendar) return json(404, { error: { message: "Not Found" } });
+      if (req.method !== "GET" && g.service.readOnly) return json(403, { error: { message: "You need to have writer access to this calendar." } });
+    } else if (!g.accessTokens.has(bearer)) return json(401, { error: { message: "Invalid Credentials" } });
+    else if (calendarId !== "primary") return json(404, { error: { message: "Not Found" } });
+    const id = m[2] && decodeURIComponent(m[2]);
     const at = g.events.findIndex((e) => e.id === id);
     const instant = (t) => (t.date ? Date.parse(t.date + "T00:00:00Z") : Date.parse(t.dateTime));
     if (!id && req.method === "GET") {
       const [min, max] = [Date.parse(url.searchParams.get("timeMin")), Date.parse(url.searchParams.get("timeMax"))];
+      if (!url.searchParams.has("timeMin")) return json(200, { items: g.events.slice(0, Number(url.searchParams.get("maxResults")) || 250) });
       if (url.searchParams.get("singleEvents") !== "true" || Number.isNaN(min) || Number.isNaN(max)) return json(400, { error: { message: "bad query" } });
       return json(200, { items: g.events.filter((e) => instant(e.end) > min && instant(e.start) < max).sort((a, b) => instant(a.start) - instant(b.start)) });
     }
@@ -200,7 +220,7 @@ function fakeGoogle(req, res, g) {
 
 export function startMockLlm(port = 0) {
   const requests = [];
-  const state = { release: null, google: { events: [], nextId: 1, challenges: new Map(), accessTokens: new Set(), refreshToken: "rt-1", tokenRequests: [] } };
+  const state = { release: null, google: { events: [], nextId: 1, challenges: new Map(), accessTokens: new Set(), serviceTokens: new Set(), service: null, refreshToken: "rt-1", tokenRequests: [] } };
   const installer = Buffer.from("MZ stand-in installer " + "x".repeat(5000));
   const server = http.createServer((req, res) => {
     if (req.url.startsWith("/google/")) return fakeGoogle(req, res, state.google);

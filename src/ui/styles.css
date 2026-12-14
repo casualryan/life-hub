@@ -328,3 +328,7 @@ body.capture-body { background: #0e1426; }
 .today-panel h2 { margin-top: 18px; }
 .today-card { display: block; width: 100%; margin-top: 10px; padding: 6px 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); text-align: left; }
 .today-card:hover { border-color: var(--accent-line); }
+
+.robot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; padding: 9px 12px; background: var(--well); border-radius: 10px; overflow-wrap: anywhere; }
+.connect-card .row .spacer { flex: 1; }
+.steps li button { margin-left: 4px; }

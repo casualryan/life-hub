@@ -7,7 +7,7 @@ import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../src/core/backup.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
 import { activateApp, activateScript, listOpenApps, parseWindowList } from "../src/core/apps.ts";
@@ -577,6 +577,49 @@ describe("google calendar", () => {
     mock.state.google.refreshToken = "revoked-elsewhere";
     await expect(cal.listEvents(new Date("2030-01-01"), new Date("2030-01-02"))).rejects.toThrow("signed Life Hub out");
     expect(cal.connected).toBe(false);
+  });
+
+  it("connects through a robot account once the calendar is shared with it", async () => {
+    const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const keyFile = JSON.stringify({ type: "service_account", client_email: "life-hub@proj.iam.gserviceaccount.com", private_key: pair.privateKey.export({ type: "pkcs8", format: "pem" }), token_uri: "https://evil.example/token" });
+    mock.state.google.service = { email: "life-hub@proj.iam.gserviceaccount.com", publicKey: pair.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
+    let stored: any = null;
+    const cal = new GoogleCalendar(() => null, { load: () => null, save: () => {} }, endpoints(), () => "America/Chicago", { load: () => stored, save: (a) => (stored = a) });
+
+    expect(() => cal.setServiceKey("{}")).toThrow("not a service account key");
+    expect(() => cal.setServiceKey(JSON.stringify({ installed: { client_id: "x" } }))).toThrow("OAuth client file");
+    expect(() => cal.setServiceKey("MZ...")).toThrow("not a Google key file");
+    await expect(cal.connectService("me@example.com")).rejects.toThrow("key file first");
+    expect(cal.setServiceKey(keyFile)).toBe("life-hub@proj.iam.gserviceaccount.com");
+    expect(cal.connected).toBe(false);
+
+    await expect(cal.connectService("me@example.com")).rejects.toThrow("shared with life-hub@proj.iam.gserviceaccount.com"); // not shared yet
+    mock.state.google.service.sharedCalendar = "me@example.com";
+    mock.state.google.service.readOnly = true;
+    await expect(cal.connectService("me@example.com")).rejects.toThrow("Make changes to events");
+    expect(cal.connected).toBe(false);
+    mock.state.google.service.readOnly = false;
+    await expect(cal.connectService("typo@example.com")).rejects.toThrow('no calendar "typo@example.com"');
+    await cal.connectService(" me@example.com ");
+    expect(cal.mode).toBe("service");
+    expect(mock.state.google.events).toEqual([]); // the connection check cleaned up after itself
+
+    const e = await cal.createEvent({ title: "Dentist", start: "2030-03-05T15:00" });
+    expect((await cal.listEvents(new Date("2030-03-05T00:00"), new Date("2030-03-06T00:00"))).map((x) => x.title)).toEqual(["Dentist"]);
+    await cal.updateEvent(e.id, { title: "Dentist!" });
+    await cal.deleteEvent(e.id);
+    // A fresh start of the app has only what was stored, and it never signs out.
+    const again = new GoogleCalendar(() => null, { load: () => null, save: () => {} }, endpoints(), undefined, { load: () => stored, save: (a) => (stored = a) });
+    expect(again.connected).toBe(true);
+    expect(await again.listEvents(new Date("2030-03-01"), new Date("2030-03-02"))).toEqual([]);
+
+    cal.disconnect();
+    expect(cal.connected).toBe(false);
+    expect(stored.email).toBe("life-hub@proj.iam.gserviceaccount.com"); // the key is kept so reconnecting is one step
+    // A key Google no longer knows is explained.
+    const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    cal.setServiceKey(JSON.stringify({ type: "service_account", client_email: "life-hub@proj.iam.gserviceaccount.com", private_key: other.privateKey.export({ type: "pkcs8", format: "pem" }) }));
+    await expect(cal.connectService("me@example.com")).rejects.toThrow("rejected the service account key");
   });
 
   it("lets Petunia schedule an appointment with a reminder, and undoes both", async () => {

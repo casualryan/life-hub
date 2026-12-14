@@ -6,7 +6,7 @@ import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage,
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
 import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
@@ -128,10 +128,28 @@ const calendar = new GoogleCalendar(
   },
   { load: () => readSecret("googleRefresh"), save: (t) => writeSecret("googleRefresh", t) },
   googleBase ? { auth: googleBase + "/auth", token: googleBase + "/token", api: googleBase + "/calendar/v3" } : GOOGLE,
+  undefined,
+  {
+    load: () => {
+      try {
+        return JSON.parse(readSecret("googleService") || "null");
+      } catch {
+        return null;
+      }
+    },
+    save: (a) => writeSecret("googleService", a ? JSON.stringify(a) : null),
+  },
 );
+const serviceEmail = (): string => {
+  try {
+    return JSON.parse(readSecret("googleService") || "null")?.email ?? "";
+  } catch {
+    return "";
+  }
+};
 const planner = { tasks, calendar };
 registerPlannerUndo(changes, planner);
-const calendarStatus = () => ({ connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
+const calendarStatus = () => ({ mode: calendar.mode, serviceEmail: serviceEmail(), calendarId: kvGet(db, "googleCalendarId") || "", connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
 const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner);
 
 function showReminders() {
@@ -353,6 +371,22 @@ const handlers: Record<string, Handler> = {
     // In the test there is no browser; "clicking Allow" is simply visiting the address.
     await calendar.connect(googleBase ? async (url) => void (await fetch(url)) : (url) => shell.openExternal(url));
     showMain();
+    return calendarStatus();
+  },
+  "calendar:chooseKey": async () => {
+    let file = process.env.LIFEHUB_SERVICE_KEY; // the automated test supplies the file directly
+    if (!file) {
+      const picked = await dialog.showOpenDialog({ title: "Choose the service account key file", properties: ["openFile"], filters: [{ name: "Google key file", extensions: ["json"] }] });
+      if (picked.canceled || !picked.filePaths[0]) return calendarStatus();
+      file = picked.filePaths[0];
+    }
+    if (statSync(file).size > 100_000) throw new Error("That file is too large to be a Google key file.");
+    calendar.setServiceKey(readFileSync(file, "utf8"));
+    return calendarStatus();
+  },
+  "calendar:connectService": async (calendarId: string) => {
+    kvSet(db, "googleCalendarId", String(calendarId ?? "").trim());
+    await calendar.connectService(String(calendarId ?? ""));
     return calendarStatus();
   },
   "calendar:disconnect": () => {
