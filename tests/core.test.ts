@@ -427,9 +427,11 @@ describe("backup and export", () => {
     await m.saveItem({ category: "idea", title: "Later", content: "added after the first backup" });
     backupDatabase(db, dir, day(1)); // same day replaces
     expect(listBackups(dir)).toEqual(["lifehub-2026-01-01.db"]);
-    const restored = new Memory(openDb(first));
+    const restoredDb = openDb(first);
+    const restored = new Memory(restoredDb);
     expect(restored.listItems().map((i) => i.title).sort()).toEqual(["Keep me", "Later"]);
     expect((await restored.search("important")).length).toBe(1); // search index came along
+    restoredDb.close();
 
     writeFileSync(join(dir, "notes.txt"), "mine"); // unrelated files are never touched
     for (let n = 2; n <= 35; n++) backupDatabase(db, dir, day(n));

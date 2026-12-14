@@ -26,7 +26,13 @@ export function backupDatabase(db: Db, dir: string, now = new Date()): string {
   db.exec(`VACUUM INTO '${temp.replace(/'/g, "''")}'`);
   // Renaming only after the copy is complete means a crash never leaves a half-written backup under the real name.
   renameSync(temp, target);
-  for (const old of listBackups(dir).slice(0, -KEEP)) rmSync(join(dir, old), { force: true });
+  for (const old of listBackups(dir).slice(0, -KEEP)) {
+    try {
+      rmSync(join(dir, old), { force: true });
+    } catch {
+      // On Windows a file that another program has open (a sync client, say) cannot be deleted. It is removed on a later run.
+    }
+  }
   return target;
 }
 
