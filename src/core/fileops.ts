@@ -33,6 +33,15 @@ export interface FileOpsOptions {
 
 const MAX_OPS = 200;
 
+/** Files and folders that typically hold keys or passwords. Their contents are never read. */
+export function looksSecret(p: string): boolean {
+  const parts = p.toLowerCase().split(/[\\/]+/);
+  const name = parts[parts.length - 1] ?? "";
+  if (parts.some((x) => x === ".ssh" || x === ".gnupg" || x === ".aws" || x === ".azure" || x === ".kube")) return true;
+  if (/^\.env(\.|$)/.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)/.test(name)) return true;
+  return /\.(pem|key|pfx|p12|kdbx|ppk|keystore|jks)$/.test(name) || /^(credentials|secrets?)(\.[a-z]+)?$/.test(name) || /wallet\.dat$/.test(name);
+}
+
 function inside(root: string, p: string): boolean {
   const rel = relative(root, p);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -69,6 +78,11 @@ export class FilePlans {
     return isAbsolute(p) && this.opts.roots().some((r) => inside(r, p)) && !this.opts.blocked().some((b) => inside(b, p));
   }
 
+  /** A path whose contents may be read: inside the user's folders, and not something that holds keys or passwords. */
+  readable(p: string): boolean {
+    return this.allowed(p) && !looksSecret(p);
+  }
+
   /** A path that may be moved or trashed: allowed, and not one of the top-level roots themselves. */
   private movable(p: string): boolean {
     return this.allowed(p) && !this.opts.roots().some((r) => relative(r, p) === "");
@@ -88,6 +102,10 @@ export class FilePlans {
       const n = `Operation ${i + 1}`;
       const path = r.path ? resolve(r.path) : "";
       if (!r.path || !isAbsolute(r.path)) return void problems.push(`${n}: "path" must be a full path.`);
+      // A Scrivener project is a folder of parts that only Scrivener understands: moving the whole
+      // project is fine, but nothing inside it may be touched.
+      const inProject = (p: string) => /\.scriv[\\/]/i.test(p);
+      if (inProject(path) || (r.destination && (inProject(resolve(r.destination)) || (/\.scriv$/i.test(resolve(r.destination)) && existsSync(resolve(r.destination)))))) return void problems.push(`${n}: the inside of a Scrivener project must not be changed. Only Scrivener should do that.`);
       if (r.action === "create_folder") {
         if (!this.allowed(path)) return void problems.push(`${n}: ${path} is outside the folders Life Hub may change.`);
         if (existsSync(path)) return void problems.push(`${n}: ${path} already exists.`);

@@ -37,6 +37,10 @@ export function fakeChat(body) {
       const target = data.path + sep + "Taxes";
       return reply("", call("propose_file_plan", { summary: "Put the PDF files into a Taxes folder", operations: [{ action: "create_folder", path: target }, ...pdfs.map((p) => ({ action: "move", path: p.path, destination: target }))] }));
     }
+    if (data.kind === "scrivener" && !data.title) return reply("", call("read_file", { path: data.path, part: "manuscript" }));
+    if (data.kind === "scrivener") return reply(`From your ${data.title.toLowerCase()}: ${data.text.replace(/\s+/g, " ").slice(0, 160)}`);
+    if (data.started) return reply(`Started ${data.minutes} minutes of focus on ${data.project}. Go get it.`);
+    if (data.started === false) return reply(data.problem);
     if (data.proposed) return reply(`Here's my plan (${data.steps} steps). It's waiting for your approval; nothing has changed yet.`);
     if (data.saved && data.category === "character") return reply("Saved Frank's sheet and recorded the chapter 7 level-up. He went from **level 1 to 3**, gaining +2 Intelligence and +2 Wisdom.");
     if (data.task || data.on_google_calendar) return reply(/Google Calendar is connected/.test(body.instructions ?? "") ? "Booked the dentist for Tuesday at 3:00 PM and set a reminder at 1:00 PM to get lunch." : "Google Calendar isn't connected, so I couldn't book it, but I set a reminder at 1:00 PM on Tuesday to get lunch.");
@@ -99,6 +103,10 @@ export function fakeChat(body) {
     }));
   }
   const browsing = /browsing the folder (.+?)(?: and have selected .+?)?\. "This folder"/.exec(instructions)?.[1];
+  const home = /The user's folders: .*?Home = (.+?)(?:;|\.\n|\.$)/m.exec(instructions)?.[1];
+  if (/scrivener project/i.test(text) && home) return reply("", call("read_file", { path: home + (home.includes("\\") ? "\\" : "/") + ["Stories", "Rock Hero.scriv"].join(home.includes("\\") ? "\\" : "/") }));
+  const focusAsk = /focus (?:session )?on (?:the |my )?(.+?)(?: for (\d+) minutes?)?$/i.exec(text.trim());
+  if (focusAsk) return reply("", call("start_focus", { project: focusAsk[1], ...(focusAsk[2] ? { minutes: Number(focusAsk[2]) } : {}) }));
   if (/\bpdfs?\b/i.test(text) && browsing) return reply("", call("list_folder", { path: browsing }));
   const openProject = /They have this project open \(id (\d+)\)/.exec(instructions)?.[1];
   const relatedId = /"id":(\d+),"type":"memory"/.exec(body.instructions ?? "")?.[1];

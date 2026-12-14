@@ -51,7 +51,7 @@ export interface SearchHit {
 
 /** Something the assistant did, shown to the user under its reply. */
 export interface Action {
-  type: "saved" | "updated" | "searched" | "listed" | "archived" | "linked" | "plan";
+  type: "saved" | "updated" | "searched" | "listed" | "archived" | "linked" | "plan" | "read" | "focus";
   summary: string;
   itemId?: number;
   /** Present when this action changed something and can be undone. */

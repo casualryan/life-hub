@@ -19,10 +19,11 @@ import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../core/backup.ts";
+import { readableKind, readFileText } from "../core/reader.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../core/files.ts";
 import { existsSync } from "node:fs";
 import { parse as parsePath } from "node:path";
-import { FilePlans } from "../core/fileops.ts";
+import { FilePlans, looksSecret } from "../core/fileops.ts";
 import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -152,7 +153,17 @@ const serviceEmail = (): string => {
 const planner = { tasks, calendar };
 registerPlannerUndo(changes, planner);
 const calendarStatus = () => ({ mode: calendar.mode, serviceEmail: serviceEmail(), calendarId: kvGet(db, "googleCalendarId") || "", connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
-const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner);
+const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner, {
+  projects: () => focus.projects(),
+  running: () => (focusRun && !focusRun.ending ? { project: focusRun.session.project, minutes: focusRun.session.planned_minutes } : null),
+  createProject: (name, minutes) => {
+    const p = focus.saveProject({ name, minutes });
+    focusChanged();
+    return p;
+  },
+  start: (projectId, minutes) => startFocus({ projectId, minutes }),
+  stop: () => endFocus(false),
+});
 
 // Notifications for what is on Google Calendar: reminders at their moment, other timed events ten minutes ahead.
 let upcoming: CalEvent[] = [];
@@ -425,7 +436,21 @@ const handlers: Record<string, Handler> = {
   "files:places": () => places(),
   "files:list": (dir: string) => ({ ...listFolder(String(dir)), crumbs: breadcrumbs(String(dir)), pinned: pinned().includes(String(dir)) }),
   "files:search": (dir: string, query: string) => searchFiles(String(dir), String(query)),
-  "files:preview": (path: string) => previewFile(String(path)),
+  "files:preview": async (path: string) => {
+    const kind = readableKind(String(path));
+    // Word, rich text, PDF and Scrivener need converting before there is anything to show.
+    if (kind && kind !== "text" && !looksSecret(String(path))) {
+      try {
+        const page = await readFileText(String(path), { limit: 60_000 });
+        // A project's outline carries notes for Petunia (part ids); show people just titles and word counts.
+        const text = kind === "scrivener" ? "Scrivener project\n\n" + page.text.replace(/^[\s\S]*?\n\n/, "").replace(/\[part [^,\]]+, /g, "[") : page.text;
+        return { kind: "text", text, truncated: page.next_offset !== null };
+      } catch (e) {
+        return { kind: "none", reason: (e as Error).message };
+      }
+    }
+    return previewFile(String(path));
+  },
   "files:open": async (path: string) => {
     const problem = await shell.openPath(String(path));
     if (problem) throw new Error(problem);

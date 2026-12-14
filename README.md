@@ -19,7 +19,8 @@ Installing a newer release over an older one keeps all your data.
 - **Tasks and reminders.** Tell Petunia "remind me at 1 to get lunch" or add tasks on the Calendar tab. Reminders pop up as Windows notifications while Life Hub is running (including in the tray). No Google needed.
 - **One rule for dates.** With Google Calendar connected, anything with a date or time (appointments, shifts, reminders) is put on Google Calendar so it shows and notifies on your phone too. Life Hub's own list keeps only undated to-dos.
 - **Calendar.** Connect your Google Calendar in Settings (a one-time setup: a free Google "service account" that you share your calendar with; the steps are shown there). Then the tab shows a month calendar with the picked day and your tasks beside it, and Petunia can look at, add, move and delete events. Every change she makes has an Undo.
-- **Focus timer.** On the Focus tab, pick a project from your own list, optionally a program to open (such as Scrivener), and a length. Every screen except your main one goes dark, with a small timer and an Abort button in the corner of the second. When time is up a soft chime plays and the screens fade back; your main screen is left alone.
+- **Focus timer.** On the Focus tab, pick a project from your own list, optionally a program to open (such as Scrivener), and a length. Every screen except your main one goes dark, with a small timer and an Abort button in the corner of the second. When time is up a soft chime plays and the screens fade back; your main screen is left alone. You can also just ask Petunia ("start 45 minutes on the novel").
+- **Reading inside files.** Petunia can read the words in text files, Word documents, rich text, PDFs and Scrivener projects, and search inside them ("where did I mention the sword?"). Reading only: she can never edit a document, and nothing inside a Scrivener project can be moved or deleted through her. Files that hold keys or passwords are never read. The Files tab previews these kinds too.
 - **Conversations.** Petunia only looks at the current conversation. It restarts by itself after 30 quiet minutes, or when you press New chat. Old messages stay on screen and memories are unaffected.
 - **Dictation.** Click the microphone in the chat or the quick-capture box, speak, click again. The recording goes to the speech-to-text model set in API settings (default `gpt-4o-mini-transcribe`, same key) and the words appear in the box for you to check before sending.
 - **Apps strip.** A bar along the bottom shows the programs open in Windows; click one to switch to it.
@@ -37,7 +38,7 @@ Installing a newer release over an older one keeps all your data.
 - **Backup.** A full copy of the database is saved once a day to `Documents\\Life Hub Backups` (changeable in Settings), keeping the last 30 days. Settings also has "Export as text files", which writes every memory as a readable file.
 - **Keys:** F11 toggles full screen.
 
-Not built yet: tasks, Google Calendar, dictation, quick capture, more background agents, file actions through Petunia.
+Not built yet: more background agents (advisor, editor, researcher), home screen widgets, an apps launcher, clipboard history.
 
 ## Where your data lives
 

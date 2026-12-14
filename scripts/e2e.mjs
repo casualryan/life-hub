@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
 import { _electron as electron } from "playwright-core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -20,6 +20,12 @@ mkdirSync(join(filesHome, "Stories", "Fox novel"), { recursive: true });
 writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up from 1 to 3 after the fight at the quarry.");
 writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
 writeFileSync(join(filesHome, "taxes-2026.pdf"), "%PDF");
+// A small Scrivener project, as Scrivener 3 lays it out on disk.
+const scriv = join(filesHome, "Stories", "Rock Hero.scriv");
+mkdirSync(join(scriv, "Files", "Data", "D1"), { recursive: true });
+writeFileSync(join(scriv, "Files", "Data", "D1", "content.rtf"), String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 Frank found the glowing rock in the quarry.\par He pocketed it and went home.}`);
+writeFileSync(join(scriv, "Rock Hero.scrivx"), `<ScrivenerProject><Binder><BinderItem UUID="DRAFT" Type="DraftFolder"><Title>Manuscript</Title><Children><BinderItem UUID="D1" Type="Text"><Title>The Quarry</Title></BinderItem></Children></BinderItem></Binder></ScrivenerProject>`);
+const scrivBefore = readFileSync(join(scriv, "Files", "Data", "D1", "content.rtf"), "utf8");
 const FAKE_APPS = JSON.stringify([
   { pid: 1001, name: "chrome", title: "Inbox - Google Chrome", path: null },
   { pid: 4242, name: "notepad", title: "notes.txt - Notepad", path: null },
@@ -285,6 +291,17 @@ await plan.getByRole("button", { name: "Undo" }).click();
 await plan.getByText("Undone", { exact: true }).waitFor();
 assert.ok(existsSync(join(filesHome, "taxes-2026.pdf")) && !existsSync(join(filesHome, "Taxes")));
 await page.locator(".frow").filter({ hasText: "taxes-2026.pdf" }).waitFor();
+
+// Reading inside files: a Scrivener project previews as its outline, and Petunia can read the manuscript.
+await page.locator(".frow").filter({ hasText: "Stories" }).dblclick();
+await page.locator(".frow").filter({ hasText: "Rock Hero.scriv" }).click();
+await page.locator(".preview-text").filter({ hasText: "The Quarry" }).waitFor();
+await box.fill("what does my scrivener project say so far?");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "Frank found the glowing rock in the quarry. He pocketed it" }).waitFor({ timeout: 8000 }).catch(async (e) => { console.log(await page.locator(".msg").allInnerTexts().then((t) => t.slice(-3))); throw e; });
+await page.locator(".msg.assistant").last().getByText("Read Rock Hero.scriv: Manuscript").waitFor();
+assert.equal(readFileSync(join(scriv, "Files", "Data", "D1", "content.rtf"), "utf8"), scrivBefore, "reading must not change the project");
+await shot("23-read-scrivener.png");
 await tab("Memory");
 await page.locator(".sidebar").getByText("Everything").click();
 
@@ -344,6 +361,16 @@ const timerWin2 = await timerOpens2;
 await timerWin2.getByRole("button", { name: "Abort" }).click();
 await log.getByText(/stopped after 1 min of 1 h/).waitFor();
 assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.getTitle() === "Focus").length), 0);
+
+// Petunia can start a focus session when asked.
+const timerOpens3 = app.waitForEvent("window");
+await box.fill("start a focus session on the fox novel for 2 minutes");
+await box.press("Enter");
+const timerWin3 = await timerOpens3;
+await timerWin3.getByText("Fox novel").waitFor();
+await page.locator(".msg.assistant").filter({ hasText: "Started 2 minutes of focus on Fox novel" }).waitFor();
+await timerWin3.waitForEvent("close");
+await log.getByText("2 min · completed").nth(1).waitFor();
 
 // Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
 await box.fill("Note:");

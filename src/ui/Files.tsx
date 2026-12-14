@@ -63,7 +63,7 @@ export function FilesView({ onContext, version }: Props) {
 
   useEffect(() => {
     setPreview(null);
-    if (!selected || selected.isDir) return;
+    if (!selected || (selected.isDir && !/\.scriv$/i.test(selected.name))) return;
     let stale = false;
     api.previewFile(selected.path).then((p) => { if (!stale) setPreview(p); });
     return () => { stale = true; };
@@ -154,7 +154,7 @@ export function FilesView({ onContext, version }: Props) {
           {selected && (
             <aside className="preview" aria-label="Preview">
               <div className="card-title">{selected.name}</div>
-              <div className="date">{selected.isDir ? "Folder" : `${fmtSize(selected.size)} · `}{selected.isDir ? "" : `changed ${fmtWhen(selected.modified)}`}</div>
+              <div className="date">{selected.isDir ? (/\.scriv$/i.test(selected.name) ? "Scrivener project" : "Folder") : `${fmtSize(selected.size)} · `}{selected.isDir ? "" : `changed ${fmtWhen(selected.modified)}`}</div>
               <div className="row wrap">
                 <button className="primary" onClick={() => open(selected)}>{selected.isDir ? "Open folder" : "Open"}</button>
                 <button className="ghost outlined" onClick={() => api.revealFile(selected.path)}>Show in Windows Explorer</button>
