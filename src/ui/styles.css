@@ -53,7 +53,12 @@ button.card:hover { border-color: #3a4358; background: var(--panel-2); }
 .card-body.full { max-height: none; }
 div.card-body:not(.rich) { white-space: pre-wrap; }
 .tags { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--dim); }
-.original { margin: 14px 0 4px; padding: 10px 12px; background: var(--bg); border-radius: 8px; color: #b9c0cf; line-height: 1.45; white-space: pre-wrap; }
+.disclosure { display: flex; align-items: center; gap: 7px; margin-top: 14px; padding: 4px 8px 4px 4px; font-size: 13px; color: var(--dim); }
+.disclosure:hover { color: var(--text); }
+.chevron { transition: transform 0.15s ease; }
+.disclosure[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
+.original { margin: 8px 0 4px; padding: 10px 12px; background: var(--bg); border-radius: 8px; color: #b9c0cf; line-height: 1.45; white-space: pre-wrap; }
 .original .section-label { padding: 0 0 6px; }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
 .form { display: grid; gap: 12px; }

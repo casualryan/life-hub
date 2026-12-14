@@ -60,6 +60,7 @@ interface DetailProps {
 export function Detail({ id, version, onClose, onChanged, onOpenItem, onArchived, hideLinks }: DetailProps) {
   const [data, setData] = useState<{ item: Item; original: Entry | null; links: LinkedItem[] } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "", category: "", tags: "" });
 
   useEffect(() => {
@@ -130,10 +131,18 @@ export function Detail({ id, version, onClose, onChanged, onOpenItem, onArchived
             </div>
           )}
           {original && (
-            <div className="original">
-              <div className="section-label">Your original words · {fmtDate(original.created_at)} {fmtTime(original.created_at)}</div>
-              “{original.text}”
-            </div>
+            <>
+              <button className="disclosure" aria-expanded={showOriginal} onClick={() => setShowOriginal(!showOriginal)}>
+                <svg className="chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                {showOriginal ? "Hide original message" : "Show original message"}
+              </button>
+              {showOriginal && (
+                <div className="original">
+                  <div className="section-label">Your original words · {fmtDate(original.created_at)} {fmtTime(original.created_at)}</div>
+                  “{original.text}”
+                </div>
+              )}
+            </>
           )}
           <div className="row">
             <button className="ghost" onClick={() => setEditing(true)}>Edit</button>

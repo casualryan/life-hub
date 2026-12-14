@@ -56,6 +56,8 @@ assert.equal(await page.locator(".card").count(), 1, "the addition must not crea
 
 // Open the memory from the chat link; the original words are attached.
 await page.locator(".action .link").first().click();
+assert.equal(await page.getByText("Your original words").count(), 0, "the original message starts collapsed");
+await page.getByRole("button", { name: "Show original message" }).click();
 await page.getByText("Your original words").waitFor();
 await page.locator(".note-row").filter({ hasText: "taqueria" }).waitFor();
 await shot("3-detail.png");
