@@ -2,7 +2,7 @@
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
 import { _electron as electron } from "playwright-core";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -14,8 +14,13 @@ const FRANK = `In chapter 7 of my story, Frank leveled up from 1 to 3 after a bi
 const mock = await startMockLlm();
 const dataDir = mkdtempSync(join(tmpdir(), "lifehub-e2e-"));
 const backupDir = join(dataDir, "backups");
+const filesHome = join(dataDir, "home");
+mkdirSync(join(filesHome, "Stories", "Fox novel"), { recursive: true });
+writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up from 1 to 3 after the fight at the quarry.");
+writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
+writeFileSync(join(filesHome, "taxes-2026.pdf"), "%PDF");
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -137,8 +142,28 @@ await page.getByText("Good morning. You have been busy").waitFor();
 await page.locator(".main .card").filter({ hasText: "Mars book" }).first().waitFor();
 await page.waitForTimeout(400); // let the tab transition finish
 await shot("7-today.png");
-await tab("Files");
+await tab("Calendar");
 await page.getByText("Not built yet").waitFor();
+
+// Files: browse, preview, search, pin.
+await tab("Files");
+await page.locator(".frow").filter({ hasText: "taxes-2026.pdf" }).waitFor();
+await page.locator(".frow").filter({ hasText: "Stories" }).dblclick();
+await page.locator(".frow").filter({ hasText: "ideas.md" }).click();
+await page.locator(".preview-text").filter({ hasText: "Mars taqueria" }).waitFor();
+await page.locator(".chat-sees").filter({ hasText: "files tab" }).waitFor();
+await page.getByRole("button", { name: "Pin folder" }).click();
+await page.locator(".sidebar").getByText("Pinned").waitFor();
+await page.waitForTimeout(300);
+await shot("11-files.png");
+await page.getByRole("button", { name: "Up one folder" }).click();
+await page.getByLabel("Search files").fill("chapter draft");
+await page.locator(".frow").filter({ hasText: "Chapter 7 draft.txt" }).click();
+await page.locator(".preview-text").filter({ hasText: "quarry" }).waitFor();
+assert.equal(await page.locator(".frow").count(), 1);
+await page.getByLabel("Search files").fill("");
+await page.locator(".sidebar").getByRole("button", { name: "Stories" }).click();
+await page.getByRole("button", { name: "Unpin" }).waitFor();
 await tab("Memory");
 await page.locator(".sidebar").getByText("Everything").click();
 

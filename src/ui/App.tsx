@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
+import { FilesView } from "./Files.tsx";
 import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
 const TABS = ["home", "memory", "files", "calendar", "apps"] as const;
@@ -24,6 +25,8 @@ export function App() {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [newProject, setNewProject] = useState<string | null>(null);
+  const [fileContext, setFileContext] = useState<{ folder: string | null; selected: string | null }>({ folder: null, selected: null });
+  const onFileContext = useCallback((folder: string | null, selected: string | null) => setFileContext({ folder, selected }), []);
   const [version, setVersion] = useState(0); // bumped whenever stored data changes
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -106,6 +109,8 @@ export function App() {
     selectedItemId: tab === "memory" ? (page.name === "project" ? page.id : page.name === "list" ? selectedId : null) : null,
     searchQuery: onList ? query : "",
     categoryFilter: onList ? category : null,
+    folder: tab === "files" ? fileContext.folder : null,
+    selectedFile: tab === "files" ? fileContext.selected : null,
   };
 
   return (
@@ -176,7 +181,7 @@ export function App() {
           {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
-          {tab === "files" && <SoonView title="Files" lines={["A calmer file explorer with pinned folders, previews and fast search.", "Petunia will be able to find, move and organize files for you, showing her plan before anything changes."]} />}
+          {tab === "files" && <FilesView onContext={onFileContext} />}
           {tab === "calendar" && <SoonView title="Calendar" lines={["Your Google Calendar and tasks in one view.", "Tell Petunia about an appointment and she will schedule it and any reminders you ask for."]} />}
           {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
         </main>

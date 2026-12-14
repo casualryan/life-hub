@@ -140,6 +140,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     lines.push("", `The user is currently looking at: ${ui.view} view` +
       (ui.categoryFilter ? `, filtered to category "${ui.categoryFilter}"` : "") +
       (ui.searchQuery ? `, searching for "${ui.searchQuery}"` : "") + ".");
+    if (ui.folder) lines.push(`In Files they are browsing the folder ${ui.folder}` + (ui.selectedFile ? ` and have selected ${ui.selectedFile}` : "") + ". You cannot read, move or change files yet; if asked, say that is coming and offer to save a note about it instead.");
     if (ui.selectedItemId) {
       const it = memory.getItem(ui.selectedItemId);
       if (it) lines.push(`They have this ${it.category === PROJECT_CATEGORY ? "project" : "memory"} open (id ${it.id}), so "this" probably means it: [${it.category}] ${it.title} - ${it.content}`);

@@ -75,6 +75,15 @@ export interface UiContext {
   selectedItemId?: number | null;
   searchQuery?: string;
   categoryFilter?: string | null;
+  /** On the Files tab: the folder being browsed and the selected file, if any. */
+  folder?: string | null;
+  selectedFile?: string | null;
+}
+
+export interface Place {
+  name: string;
+  path: string;
+  kind: "place" | "pinned" | "drive";
 }
 
 /** A tidy-up proposal, described in words the user can judge. */

@@ -6,7 +6,8 @@ import { Changes } from "../src/core/changes.ts";
 import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../src/core/backup.ts";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../src/core/files.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, type ChatModel, type LlmMessage } from "../src/core/llm.ts";
@@ -412,6 +413,57 @@ describe("briefing", () => {
     const b = buildBriefing(m, 0);
     expect(b).toMatchObject({ total: 0, recent: [], revisit: [], projects: [] });
     expect(await briefingNote(db, b, { complete: async () => { throw new Error("should not be called"); } })).toBe("");
+  });
+});
+
+describe("files", () => {
+  function tree() {
+    const root = mkdtempSync(join(tmpdir(), "lh-files-"));
+    mkdirSync(join(root, "Stories", "Fox novel"), { recursive: true });
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up.");
+    writeFileSync(join(root, "Stories", "chapter 10 notes.md"), "# notes");
+    writeFileSync(join(root, "Stories", "chapter 2 notes.md"), "# notes");
+    writeFileSync(join(root, "taxes.pdf"), "%PDF");
+    writeFileSync(join(root, "desktop.ini"), "x");
+    writeFileSync(join(root, "pixel.png"), Buffer.from("iVBORw0KGgo=", "base64"));
+    return root;
+  }
+
+  it("lists folders first, hides system clutter, and sorts names the way people read them", () => {
+    const root = tree();
+    const l = listFolder(root);
+    expect(l.entries.map((e) => e.name)).toEqual(["Stories", "pixel.png", "taxes.pdf"]);
+    expect(l.entries[0]).toMatchObject({ isDir: true, ext: "" });
+    expect(l.entries[2]).toMatchObject({ isDir: false, ext: ".pdf", size: 4 });
+    expect(l.parent).toBe(tmpdir());
+    expect(listFolder(join(root, "Stories")).entries.map((e) => e.name)).toEqual(["Fox novel", "chapter 2 notes.md", "chapter 10 notes.md"]);
+    expect(() => listFolder(join(root, "nope"))).toThrow();
+    expect(breadcrumbs(join(root, "Stories")).at(-1)).toEqual({ name: "Stories", path: join(root, "Stories") });
+    expect(isFolder(root)).toBe(true);
+    expect(isFolder(join(root, "taxes.pdf"))).toBe(false);
+  });
+
+  it("searches names in subfolders, needing every word, within a limit", () => {
+    const root = tree();
+    expect(searchFiles(root, "chapter").results.map((e) => e.name).sort()).toEqual(["Chapter 7 draft.txt", "chapter 10 notes.md", "chapter 2 notes.md"]);
+    expect(searchFiles(root, "CHAPTER draft").results.map((e) => e.name)).toEqual(["Chapter 7 draft.txt"]);
+    expect(searchFiles(root, "fox").results.map((e) => e.isDir)).toEqual([true]);
+    expect(searchFiles(root, "git").results).toEqual([]); // hidden folders are not searched
+    expect(searchFiles(root, "  ")).toEqual({ results: [], complete: true });
+    expect(searchFiles(root, "chapter", { limit: 1 })).toMatchObject({ complete: false, results: [expect.anything()] });
+  });
+
+  it("previews text and images and explains what it cannot show", () => {
+    const root = tree();
+    expect(previewFile(join(root, "Stories", "Fox novel", "Chapter 7 draft.txt"))).toEqual({ kind: "text", text: "Frank leveled up.", truncated: false });
+    expect(previewFile(join(root, "pixel.png"))).toEqual({ kind: "image", dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(previewFile(join(root, "taxes.pdf"))).toMatchObject({ kind: "none", reason: expect.stringContaining("No preview") });
+    expect(previewFile(join(root, "gone.txt"))).toMatchObject({ kind: "none", reason: expect.stringContaining("no longer") });
+    writeFileSync(join(root, "big.log"), "x".repeat(150 * 1024));
+    const big = previewFile(join(root, "big.log"));
+    expect(big).toMatchObject({ kind: "text", truncated: true });
+    expect((big as any).text.length).toBe(100 * 1024);
   });
 });
 

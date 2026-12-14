@@ -9,7 +9,9 @@ import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../core/backup.ts";
-import { PROJECT_CATEGORY, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
+import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../core/files.ts";
+import { existsSync } from "node:fs";
+import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-6-luna";
@@ -89,6 +91,42 @@ function backupIfDue(): void {
   }
 }
 
+// ---- files --------------------------------------------------------------------
+
+function pinned(): string[] {
+  try {
+    return JSON.parse(kvGet(db, "files:pinned") ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
+function places(): Place[] {
+  const out: Place[] = [];
+  // LIFEHUB_FILES_HOME lets tests browse a throwaway folder instead of the real home.
+  const testHome = process.env.LIFEHUB_FILES_HOME;
+  if (testHome) {
+    out.push({ name: "Home", path: testHome, kind: "place" });
+  } else {
+    for (const [name, key] of [["Desktop", "desktop"], ["Documents", "documents"], ["Downloads", "downloads"], ["Pictures", "pictures"], ["Music", "music"], ["Videos", "videos"], ["Home", "home"]] as const) {
+      try {
+        const path = app.getPath(key);
+        if (isFolder(path)) out.push({ name, path, kind: "place" });
+      } catch {
+        // This system has no such folder.
+      }
+    }
+  }
+  for (const path of pinned()) if (isFolder(path)) out.push({ name: path.split(/[\\/]/).filter(Boolean).pop() ?? path, path, kind: "pinned" });
+  if (process.platform === "win32" && !testHome) {
+    for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      const root = `${letter}:\\`;
+      if (existsSync(root)) out.push({ name: `${letter}: drive`, path: root, kind: "drive" });
+    }
+  }
+  return out;
+}
+
 const TIDY_INTERVAL_HOURS = 20;
 let tidyRunning = false;
 
@@ -136,6 +174,21 @@ const handlers: Record<string, Handler> = {
   },
   "tidy:accept": (id: number) => tidy.accept(Number(id)),
   "tidy:dismiss": (id: number) => tidy.dismiss(Number(id)),
+  "files:places": () => places(),
+  "files:list": (dir: string) => ({ ...listFolder(String(dir)), crumbs: breadcrumbs(String(dir)), pinned: pinned().includes(String(dir)) }),
+  "files:search": (dir: string, query: string) => searchFiles(String(dir), String(query)),
+  "files:preview": (path: string) => previewFile(String(path)),
+  "files:open": async (path: string) => {
+    const problem = await shell.openPath(String(path));
+    if (problem) throw new Error(problem);
+  },
+  "files:reveal": (path: string) => shell.showItemInFolder(String(path)),
+  "files:pin": (path: string, on: boolean) => {
+    const next = pinned().filter((p) => p !== path);
+    if (on && isFolder(String(path))) next.push(String(path));
+    kvSet(db, "files:pinned", JSON.stringify(next));
+    return places();
+  },
   "backup:status": () => backupStatus(),
   "backup:now": () => {
     backupDatabase(db, backupDir());

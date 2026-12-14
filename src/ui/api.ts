@@ -1,3 +1,5 @@
+import type { FileEntry, Listing, Preview } from "../core/files.ts";
+import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
 declare global {
@@ -27,6 +29,13 @@ export const api = {
   tidyRun: () => call<number>("tidy:run"),
   tidyAccept: (id: number) => call<void>("tidy:accept", id),
   tidyDismiss: (id: number) => call<void>("tidy:dismiss", id),
+  places: () => call<Place[]>("files:places"),
+  listFolder: (dir: string) => call<Listing & { crumbs: { name: string; path: string }[]; pinned: boolean }>("files:list", dir),
+  searchFiles: (dir: string, query: string) => call<{ results: FileEntry[]; complete: boolean }>("files:search", dir, query),
+  previewFile: (path: string) => call<Preview>("files:preview", path),
+  openFile: (path: string) => call<void>("files:open", path),
+  revealFile: (path: string) => call<void>("files:reveal", path),
+  pinFolder: (path: string, on: boolean) => call<Place[]>("files:pin", path, on),
   backupStatus: () => call<BackupStatus>("backup:status"),
   backupNow: () => call<BackupStatus>("backup:now"),
   backupExport: () => call<{ folder: string; count: number }>("backup:export"),
@@ -42,5 +51,6 @@ export const api = {
   win: (action: "minimize" | "toggleFullscreen" | "close") => call<void>(`window:${action}`),
 };
 
+export type { FileEntry, Listing, Place, Preview };
 export type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext };
 export const PROJECT = "project";
