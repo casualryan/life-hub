@@ -57,7 +57,10 @@ export function Chat(props: Props) {
 
   return (
     <aside className="chat">
-      <div className="section-label pad">Petunia</div>
+      <div className="chat-head">
+        <span className="avatar" aria-hidden="true">P</span>
+        <div><div className="chat-name">Petunia</div><div className="chat-sees">Sees the {props.ui.view === "project" ? "open project" : props.ui.view === "tidy" ? "tidy-up page" : `${props.ui.view} tab`}</div></div>
+      </div>
       <div className="messages">
         {messages.length === 0 && !pending && (
           <div className="empty">

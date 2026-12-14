@@ -192,7 +192,7 @@ function createWindow() {
     fullscreen: !process.env.LIFEHUB_WINDOWED,
     width: 1440,
     height: 900,
-    backgroundColor: "#0f1115",
+    backgroundColor: "#0a0f1e",
     title: "Life Hub",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false },
   });

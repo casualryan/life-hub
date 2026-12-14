@@ -2,14 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
-import { MemoryView, ProjectView, TidyView, TodayView } from "./Views.tsx";
+import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
-type View = { name: "today" } | { name: "memory" } | { name: "project"; id: number } | { name: "tidy" };
+const TABS = ["home", "memory", "files", "calendar", "apps"] as const;
+type Tab = (typeof TABS)[number];
+const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps" };
+
+/** What the Memory tab is showing. */
+type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "tidy" };
 
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  const [view, setView] = useState<View>({ name: "today" });
+  const [tab, setTab] = useState<Tab>("home");
+  const [page, setPage] = useState<MemoryPage>({ name: "list" });
+  const [petuniaOpen, setPetuniaOpen] = useState(() => localStorage.getItem("petunia") !== "closed");
   const [categories, setCategories] = useState<{ category: string; count: number }[]>([]);
   const [projects, setProjects] = useState<Item[]>([]);
   const [pendingTidy, setPendingTidy] = useState(0);
@@ -39,22 +46,47 @@ export function App() {
     return () => clearInterval(t);
   }, [refresh]);
 
+  const togglePetunia = useCallback(() => {
+    setPetuniaOpen((open) => {
+      localStorage.setItem("petunia", open ? "closed" : "open");
+      return !open;
+    });
+  }, []);
+
+  // Ctrl+. shows or hides Petunia from anywhere in the app.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === ".") {
+        e.preventDefault();
+        togglePetunia();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [togglePetunia]);
+
+  const openMemory = (next: MemoryPage) => {
+    setPage(next);
+    setTab("memory");
+  };
+
   const openItem = useCallback(async (id: number) => {
     const d = await api.get(id);
     if (!d) return;
     if (d.item.category === PROJECT) {
-      setView({ name: "project", id });
+      setPage({ name: "project", id });
     } else {
       setQuery("");
       setCategory(null);
       setSelectedId(id);
-      setView({ name: "memory" });
+      setPage({ name: "list" });
     }
+    setTab("memory");
   }, []);
 
-  const showMemory = (cat: string | null) => {
+  const showCategory = (cat: string | null) => {
     setCategory(cat);
-    setView({ name: "memory" });
+    openMemory({ name: "list" });
   };
 
   const createProject = async () => {
@@ -63,74 +95,94 @@ export function App() {
     if (!name) return;
     const p = await api.createProject(name);
     refresh();
-    setView({ name: "project", id: p.id });
+    openMemory({ name: "project", id: p.id });
   };
 
   const total = categories.reduce((n, c) => n + c.count, 0);
   const common = { version, onChanged: refresh, onOpenItem: openItem };
+  const onList = tab === "memory" && page.name === "list";
   const ui = {
-    view: view.name,
-    selectedItemId: view.name === "project" ? view.id : view.name === "memory" ? selectedId : null,
-    searchQuery: view.name === "memory" ? query : "",
-    categoryFilter: view.name === "memory" ? category : null,
+    view: tab === "memory" ? (page.name === "list" ? "memory" : page.name) : tab,
+    selectedItemId: tab === "memory" ? (page.name === "project" ? page.id : page.name === "list" ? selectedId : null) : null,
+    searchQuery: onList ? query : "",
+    categoryFilter: onList ? category : null,
   };
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">Life Hub</div>
-        <Clock />
+        <div className="brand">
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11" fill="none" stroke="currentColor" strokeWidth="2.5" /><circle cx="13" cy="13" r="4.5" fill="currentColor" /></svg>
+          <span>Life Hub</span>
+        </div>
+        <nav className="tabs" aria-label="Sections">
+          {TABS.map((t) => (
+            <button key={t} className={"tab" + (tab === t ? " active" : "")} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
+              {TAB_LABEL[t]}
+              {t === "memory" && pendingTidy > 0 && <span className="dot" aria-label={`${pendingTidy} tidy-up suggestions waiting`} />}
+            </button>
+          ))}
+        </nav>
         <div className="spacer" />
+        <Clock />
+        <button className={"ghost" + (petuniaOpen ? " on" : "")} aria-pressed={petuniaOpen} title="Show or hide Petunia (Ctrl+.)" onClick={togglePetunia}>Petunia</button>
         <button className="ghost" onClick={() => setShowSettings(true)}>Settings</button>
-        <button className="ghost icon" title="Minimize" aria-label="Minimize" onClick={() => api.win("minimize")}>–</button>
-        <button className="ghost icon" title="Toggle full screen (F11)" aria-label="Toggle full screen" onClick={() => api.win("toggleFullscreen")}>▢</button>
-        <button className="ghost icon" title="Close Life Hub" aria-label="Close" onClick={() => api.win("close")}>✕</button>
+        <span className="win">
+          <button className="ghost icon" title="Minimize" aria-label="Minimize" onClick={() => api.win("minimize")}>–</button>
+          <button className="ghost icon" title="Toggle full screen (F11)" aria-label="Toggle full screen" onClick={() => api.win("toggleFullscreen")}>▢</button>
+          <button className="ghost icon" title="Close Life Hub" aria-label="Close" onClick={() => api.win("close")}>✕</button>
+        </span>
       </header>
 
-      <nav className="sidebar">
-        <button className={"cat" + (view.name === "today" ? " active" : "")} onClick={() => setView({ name: "today" })}><span>Today</span></button>
+      <div className="body">
+        {tab === "memory" && (
+          <nav className="sidebar" aria-label="Memory">
+            <div className="section-label">Memory</div>
+            <button className={"cat" + (onList && category === null ? " active" : "")} onClick={() => showCategory(null)}>
+              <span>Everything</span><span className="count">{total}</span>
+            </button>
+            {categories.filter((c) => c.category !== PROJECT).map((c) => (
+              <button key={c.category} className={"cat" + (onList && category === c.category ? " active" : "")} onClick={() => showCategory(c.category)}>
+                <span>{c.category}</span><span className="count">{c.count}</span>
+              </button>
+            ))}
 
-        <div className="section-label gap">Memory</div>
-        <button className={"cat" + (view.name === "memory" && category === null ? " active" : "")} onClick={() => showMemory(null)}>
-          <span>Everything</span><span className="count">{total}</span>
-        </button>
-        {categories.filter((c) => c.category !== PROJECT).map((c) => (
-          <button key={c.category} className={"cat" + (view.name === "memory" && category === c.category ? " active" : "")} onClick={() => showMemory(c.category)}>
-            <span>{c.category}</span><span className="count">{c.count}</span>
-          </button>
-        ))}
+            <div className="section-label gap">Projects</div>
+            {projects.map((p) => (
+              <button key={p.id} className={"cat plain" + (page.name === "project" && page.id === p.id ? " active" : "")} onClick={() => openMemory({ name: "project", id: p.id })}>
+                <span>{p.title}</span>
+              </button>
+            ))}
+            {newProject === null ? (
+              <button className="cat add" onClick={() => setNewProject("")}><span>+ New project</span></button>
+            ) : (
+              <input
+                className="new-project" autoFocus placeholder="Project name, then Enter" aria-label="New project name" value={newProject}
+                onChange={(e) => setNewProject(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void createProject(); if (e.key === "Escape") setNewProject(null); }}
+                onBlur={() => setNewProject(null)}
+              />
+            )}
 
-        <div className="section-label gap">Projects</div>
-        {projects.map((p) => (
-          <button key={p.id} className={"cat plain" + (view.name === "project" && view.id === p.id ? " active" : "")} onClick={() => setView({ name: "project", id: p.id })}>
-            <span>{p.title}</span>
-          </button>
-        ))}
-        {newProject === null ? (
-          <button className="cat add" onClick={() => setNewProject("")}><span>+ New project</span></button>
-        ) : (
-          <input
-            className="new-project" autoFocus placeholder="Project name, then Enter" aria-label="New project name" value={newProject}
-            onChange={(e) => setNewProject(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") void createProject(); if (e.key === "Escape") setNewProject(null); }}
-            onBlur={() => setNewProject(null)}
-          />
+            <div className="section-label gap">Upkeep</div>
+            <button className={"cat plain" + (page.name === "tidy" ? " active" : "")} onClick={() => openMemory({ name: "tidy" })}>
+              <span>Tidy-up</span>{pendingTidy > 0 && <span className="badge">{pendingTidy}</span>}
+            </button>
+          </nav>
         )}
 
-        <div className="section-label gap">Upkeep</div>
-        <button className={"cat plain" + (view.name === "tidy" ? " active" : "")} onClick={() => setView({ name: "tidy" })}>
-          <span>Tidy-up</span>{pendingTidy > 0 && <span className="badge">{pendingTidy}</span>}
-        </button>
-      </nav>
+        <main className="main" key={tab}>
+          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} />}
+          {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
+          {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
+          {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
+          {tab === "files" && <SoonView title="Files" lines={["A calmer file explorer with pinned folders, previews and fast search.", "Petunia will be able to find, move and organize files for you, showing her plan before anything changes."]} />}
+          {tab === "calendar" && <SoonView title="Calendar" lines={["Your Google Calendar and tasks in one view.", "Tell Petunia about an appointment and she will schedule it and any reminders you ask for."]} />}
+          {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
+        </main>
 
-      <main className="main">
-        {view.name === "today" && <TodayView {...common} onOpenTidy={() => setView({ name: "tidy" })} />}
-        {view.name === "memory" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
-        {view.name === "project" && <ProjectView key={view.id} {...common} id={view.id} onGone={() => setView({ name: "today" })} />}
-        {view.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
-      </main>
-
-      <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />
+        {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}
+      </div>
 
       {showSettings && settings && (
         <SettingsDialog settings={settings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />

@@ -10,9 +10,25 @@ interface Common {
   onOpenItem: (id: number) => void;
 }
 
-// ---- Today -------------------------------------------------------------------
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 5 ? "Still up." : h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening.";
+}
 
-export function TodayView({ version, onChanged, onOpenItem, onOpenTidy }: Common & { onOpenTidy: () => void }) {
+/** A tab that is planned but not built: says what is coming instead of pretending. */
+export function SoonView({ title, lines }: { title: string; lines: string[] }) {
+  return (
+    <div className="page narrow soon">
+      <h1>{title}</h1>
+      <div className="pill muted">Not built yet</div>
+      {lines.map((l) => <p key={l}>{l}</p>)}
+    </div>
+  );
+}
+
+// ---- Home --------------------------------------------------------------------
+
+export function HomeView({ version, onChanged, onOpenItem, onOpenTidy }: Common & { onOpenTidy: () => void }) {
   const [b, setB] = useState<Briefing | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -29,14 +45,14 @@ export function TodayView({ version, onChanged, onOpenItem, onOpenTidy }: Common
   const grid = { selectedId: selected, onSelect: setSelected, version, onChanged, onOpenItem };
   return (
     <div className="page">
-      <h1>{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</h1>
+      <h1 className="hero">{greeting()}</h1>
       {b.total === 0 ? (
         <div className="empty">Nothing stored yet. Tell Petunia an idea, a goal, or anything worth remembering, and this page will start each day with what matters.</div>
       ) : (
         <>
           <div className="briefing">
-            <div className="section-label">From Petunia</div>
             {note === null ? <span className="thinking">Writing today's note…</span> : <Rich text={note || `You have ${b.total} ${b.total === 1 ? "memory" : "memories"} stored, ${b.addedThisWeek} added this week.`} />}
+            <div className="from">From Petunia, today</div>
           </div>
           {b.pendingSuggestions > 0 && (
             <button className="banner" onClick={onOpenTidy}>
@@ -54,7 +70,7 @@ export function TodayView({ version, onChanged, onOpenItem, onOpenTidy }: Common
               <h2>Projects</h2>
               <div className="grid">
                 {b.projects.map((p) => (
-                  <button key={p.item.id} className="card" onClick={() => onOpenItem(p.item.id)}>
+                  <button key={p.item.id} className="card project-card" onClick={() => onOpenItem(p.item.id)}>
                     <div className="card-title">{p.item.title}</div>
                     <div className="card-body">{p.linked} {p.linked === 1 ? "memory" : "memories"}</div>
                   </button>

@@ -33,6 +33,10 @@ await dialog.getByRole("button", { name: "Save and test connection" }).click();
 await dialog.getByText("Connected.").waitFor();
 await dialog.getByRole("button", { name: "Close" }).click();
 
+const tab = (name) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name }).click();
+await shot("0-home-empty.png");
+await tab("Memory");
+
 // Save a memory by chatting.
 const box = page.getByPlaceholder(/Message Petunia/);
 await box.fill("I got a story idea about a guy who gets teleported to mars and it's populated by mexicans");
@@ -128,11 +132,21 @@ await page.locator(".card.open").getByRole("button", { name: "Archive" }).click(
 await page.locator(".card.open").waitFor({ state: "detached" });
 
 // Today: Petunia's note plus the day's picks.
-await page.locator(".sidebar").getByText("Today").click();
-await page.getByText("Good morning.").waitFor();
+await tab("Home");
+await page.getByText("Good morning. You have been busy").waitFor();
 await page.locator(".main .card").filter({ hasText: "Mars book" }).first().waitFor();
+await page.waitForTimeout(400); // let the tab transition finish
 await shot("7-today.png");
+await tab("Files");
+await page.getByText("Not built yet").waitFor();
+await tab("Memory");
 await page.locator(".sidebar").getByText("Everything").click();
+
+// Petunia can be tucked away and brought back.
+await page.getByRole("button", { name: "Petunia", exact: true }).click();
+await page.locator(".chat").waitFor({ state: "detached" });
+await page.keyboard.press("Control+.");
+await page.locator(".chat").waitFor();
 
 // The search box finds it by meaning, too.
 await page.getByPlaceholder(/Search everything/).fill("planet");
@@ -147,6 +161,7 @@ await page.getByText("Here's what I have").waitFor();
 assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reopen once configured");
 
 // Backup and export from Settings.
+await tab("Memory");
 await page.getByRole("button", { name: "Settings" }).click();
 await page.getByText("No backups yet").waitFor();
 await page.getByRole("button", { name: "Back up now" }).click();

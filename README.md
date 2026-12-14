@@ -12,6 +12,7 @@ Installing a newer release over an older one keeps all your data.
 
 ## What works today
 
+- **Tabs.** Home, Memory, Files, Calendar and Apps across the top, with Petunia docked on the right of every tab (Ctrl+. hides or shows her). Calendar and Apps are placeholders for now.
 - **Chat with memory.** Tell Petunia (the assistant) an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
 - **Nothing is lost.** Everything you type is written word-for-word to a permanent log before the model is contacted. Organized memories link back to those original words.
 - **Memory browser.** Browse by category, search by keyword and by meaning, edit or archive memories.
@@ -19,7 +20,7 @@ Installing a newer release over an older one keeps all your data.
 - **Projects.** A page per project that gathers everything connected to it. Open a project and tell Petunia something; it lands inside.
 - **Undo.** Every change Petunia makes has an Undo button under her reply.
 - **Tidy-up.** About once a day while the app is open, Petunia reviews your memories and proposes merges, better categories and missing connections. Nothing changes until you accept, and accepted changes can be undone.
-- **Today.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
+- **Home.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
 - **Rich formatting.** Petunia can lay out stats, comparisons and lists as tables and bullet points, in her replies and in stored memories.
 - **Answer buttons.** When a request is ambiguous, Petunia asks and offers the likely answers as buttons, plus Custom to type your own.
 - **Backup.** A full copy of the database is saved once a day to `Documents\\Life Hub Backups` (changeable in Settings), keeping the last 30 days. Settings also has "Export as text files", which writes every memory as a readable file.
