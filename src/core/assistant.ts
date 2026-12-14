@@ -44,8 +44,22 @@ export const TOOLS: ToolSpec[] = [
     },
   },
   {
+    name: "add_to_memory",
+    description:
+      "Attach new information to a memory that already exists (more detail on an idea, progress on a goal, a new fact about a known person or project). The addition is kept with its date and the original stays intact. Prefer this over save_memory whenever the user is talking about something already stored.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "integer", description: "The id of the existing memory." },
+        note: { type: "string", description: "The new information, written so it makes sense on its own. Keep every detail the user gave." },
+        tags: { type: "array", items: { type: "string" }, description: "Optional extra keywords to add to the memory's tags." },
+      },
+      required: ["id", "note"],
+    },
+  },
+  {
     name: "update_memory",
-    description: "Change an existing memory (add detail, fix it, re-categorize it). Find its id with search_memory or list_memories first.",
+    description: "Rewrite an existing memory: correct a mistake, rename it, re-categorize it. For new information use add_to_memory instead. Find its id with search_memory or list_memories first.",
     parameters: {
       type: "object",
       properties: {
@@ -60,23 +74,29 @@ export const TOOLS: ToolSpec[] = [
   },
 ];
 
-function systemPrompt(memory: Memory, ui: UiContext | undefined): string {
+function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[]): string {
   const cats = memory.categories().map((c) => `${c.category} (${c.count})`).join(", ") || "none yet";
   const d = new Date();
   const lines = [
-    "You are the assistant inside Life Hub, the user's personal command center. You manage their long-term memory.",
+    "You are Petunia, the assistant inside Life Hub, the user's personal command center. You manage their long-term memory.",
     `Current date and time: ${d.toString()}.`,
     "",
     "How to behave:",
     "- When the user tells you something worth keeping (an idea, goal, plan, fact about themselves, preference), call save_memory. Keep every detail; do not embellish or invent.",
-    "- If it extends something already stored, search first and use update_memory instead of creating a duplicate.",
-    "- When the user asks about anything they told you before, call search_memory first and answer only from what it returns. If nothing relevant comes back, say you could not find it; never guess.",
+    "- Before saving, check whether it belongs to something already stored (see the related memories below, and search_memory if unsure). If it does, call add_to_memory on that memory instead of creating a new one. One message can touch several memories.",
+    "- Only create a new memory when the subject is genuinely new. Reuse existing categories and tags so related things stay together.",
+    "- When the user asks about anything they told you before (\"what was that fox idea?\"), answer from the related memories below if they clearly contain it; otherwise call search_memory, trying different wording if the first search misses. Give the full memory, including later additions. If nothing relevant is found, say so; never guess or fill in details.",
     "- Small talk and questions that are not about the user's own information need no tools.",
     "- Reply briefly and plainly, and say what you saved or changed.",
     "- Calendar, tasks and files are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead.",
     "",
     `Existing categories: ${cats}.`,
   ];
+  if (related.length) {
+    lines.push("", "Memories that may relate to the user's new message (found automatically; some may be irrelevant):", JSON.stringify(hitsForModel(related)));
+  } else {
+    lines.push("", "An automatic search found nothing in memory related to the user's new message.");
+  }
   if (ui) {
     lines.push("", `The user is currently looking at: ${ui.view} view` +
       (ui.categoryFilter ? `, filtered to category "${ui.categoryFilter}"` : "") +
@@ -92,7 +112,10 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined): string {
 function hitsForModel(hits: SearchHit[]) {
   return hits.map((h) =>
     h.kind === "item"
-      ? { id: h.id, type: "memory", category: h.category, title: h.title, content: h.content, tags: h.tags, saved: h.created_at }
+      ? {
+          id: h.id, type: "memory", category: h.category, title: h.title, content: h.content, tags: h.tags, saved: h.created_at,
+          ...(h.notes.length ? { added_later: h.notes.map((n) => ({ date: n.created_at, note: n.text })) } : {}),
+        }
       : { type: "verbatim log", said: h.created_at, text: h.content },
   );
 }
@@ -117,11 +140,13 @@ export class Assistant {
    */
   async handle(text: string, ui?: UiContext, source = "chat"): Promise<{ user: ChatMessage; assistant: ChatMessage }> {
     const prior = this.history(HISTORY_MESSAGES);
+    // Look up what is already known about this message before it is logged, so it cannot match itself.
+    const related = await this.memory.search(text, { limit: 6 });
     const entry = await this.memory.logEntry(text, source);
     const user = this.store("user", text);
 
     const messages: LlmMessage[] = [
-      { role: "system", content: systemPrompt(this.memory, ui) },
+      { role: "system", content: systemPrompt(this.memory, ui, related) },
       ...prior.map((m): LlmMessage => ({ role: m.role, content: m.content })),
       { role: "user", content: text },
     ];
@@ -168,7 +193,15 @@ export class Assistant {
       case "list_memories": {
         const items = this.memory.listItems({ category: args.category, limit: args.limit ?? 20 });
         actions.push({ type: "listed", summary: `Looked through ${args.category ? args.category : "recent"} memories` });
-        return { results: items.map((i) => ({ id: i.id, category: i.category, title: i.title, content: i.content, tags: i.tags, updated: i.updated_at })) };
+        return { results: items.map((i) => ({ id: i.id, category: i.category, title: i.title, content: i.content, tags: i.tags, updated: i.updated_at, ...(i.notes.length ? { added_later: i.notes.map((n) => n.text) } : {}) })) };
+      }
+      case "add_to_memory": {
+        if (!args.note) throw new Error("note is required");
+        let item = await this.memory.addNote(Number(args.id), String(args.note), entryId);
+        if (!item) throw new Error(`No memory with id ${args.id}`);
+        if (Array.isArray(args.tags) && args.tags.length) item = (await this.memory.updateItem(item.id, { tags: [...new Set([...item.tags, ...args.tags.map((t: string) => String(t).trim().toLowerCase())])] }))!;
+        actions.push({ type: "updated", summary: `Added to ${item.category}: ${item.title}`, itemId: item.id });
+        return { added: true, id: item.id, title: item.title };
       }
       case "update_memory": {
         const item = await this.memory.updateItem(Number(args.id), args);

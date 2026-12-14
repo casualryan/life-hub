@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import type { Entry, Item, SearchHit } from "./types.ts";
+import type { Entry, Item, ItemNote, SearchHit } from "./types.ts";
 
 export interface Embedder {
   readonly model: string;
@@ -46,8 +46,14 @@ export function ftsQuery(text: string): string | null {
   return [...new Set(use)].map((w) => `"${w}"`).join(" OR ");
 }
 
-function rowToItem(r: any): Item {
+/** Everything about an item that should be findable by search. */
+function itemText(item: Item): string {
+  return [item.title, item.content, ...item.notes.map((n) => n.text), `${item.category} ${item.tags.join(" ")}`].join("\n");
+}
+
+function rowToItem(r: any, notes: ItemNote[]): Item {
   return {
+    notes,
     id: r.id,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -116,6 +122,17 @@ export class Memory {
     return item;
   }
 
+  /** Attaches new information to an existing memory without rewriting what was there. */
+  async addNote(itemId: number, text: string, entryId?: number | null): Promise<Item | null> {
+    if (!this.getItem(itemId)) return null;
+    const t = now();
+    this.db.prepare("INSERT INTO item_notes(item_id, created_at, text, entry_id) VALUES(?, ?, ?, ?)").run(itemId, t, text.trim(), entryId ?? null);
+    this.db.prepare("UPDATE items SET updated_at = ? WHERE id = ?").run(t, itemId);
+    const item = this.getItem(itemId)!;
+    await this.reindexItem(item);
+    return item;
+  }
+
   /** Hides an item from lists and search. Nothing is ever hard-deleted. */
   setArchived(id: number, archived: boolean): Item | null {
     this.db.prepare("UPDATE items SET archived = ?, updated_at = ? WHERE id = ?").run(archived ? 1 : 0, now(), id);
@@ -124,7 +141,12 @@ export class Memory {
 
   getItem(id: number): Item | null {
     const r = this.db.prepare("SELECT * FROM items WHERE id = ?").get(id);
-    return r ? rowToItem(r) : null;
+    return r ? this.withNotes(r) : null;
+  }
+
+  private withNotes(r: any): Item {
+    const notes = this.db.prepare("SELECT id, created_at, text, entry_id FROM item_notes WHERE item_id = ? ORDER BY id").all(r.id) as unknown as ItemNote[];
+    return rowToItem(r, notes);
   }
 
   listItems(opts: { category?: string | null; limit?: number } = {}): Item[] {
@@ -132,7 +154,7 @@ export class Memory {
     const rows = opts.category
       ? this.db.prepare("SELECT * FROM items WHERE archived = 0 AND category = ? ORDER BY updated_at DESC, id DESC LIMIT ?").all(normalizeCategory(opts.category), limit)
       : this.db.prepare("SELECT * FROM items WHERE archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?").all(limit);
-    return rows.map(rowToItem);
+    return rows.map((r) => this.withNotes(r));
   }
 
   categories(): { category: string; count: number }[] {
@@ -191,7 +213,8 @@ export class Memory {
       if (!item || item.archived) continue;
       if (category && item.category !== category) continue;
       if (item.entry_id) itemEntryIds.add(item.entry_id);
-      hits.push({ kind: "item", id: item.id, created_at: item.created_at, title: item.title, content: item.content, category: item.category, tags: item.tags, score });
+      for (const n of item.notes) if (n.entry_id) itemEntryIds.add(n.entry_id);
+      hits.push({ kind: "item", id: item.id, created_at: item.created_at, title: item.title, content: item.content, category: item.category, tags: item.tags, notes: item.notes, score });
     }
     if (!category) {
       for (const [key, score] of ranked) {
@@ -201,7 +224,7 @@ export class Memory {
         if (itemEntryIds.has(id)) continue; // already represented by its organized item
         const entry = this.getEntry(id);
         if (!entry) continue;
-        hits.push({ kind: "entry", id, created_at: entry.created_at, title: "", content: entry.text, category: null, tags: [], score });
+        hits.push({ kind: "entry", id, created_at: entry.created_at, title: "", content: entry.text, category: null, tags: [], notes: [], score });
       }
     }
     return hits.sort((a, b) => b.score - a.score).slice(0, limit);
@@ -213,8 +236,8 @@ export class Memory {
     this.db.prepare("DELETE FROM search_fts WHERE kind = 'item' AND ref_id = ?").run(item.id);
     this.db
       .prepare("INSERT INTO search_fts(title, content, tags, kind, ref_id) VALUES(?, ?, ?, 'item', ?)")
-      .run(item.title, item.content, `${item.category} ${item.tags.join(" ")}`, item.id);
-    await this.indexEmbedding("item", item.id, `${item.title}\n${item.content}\n${item.category} ${item.tags.join(" ")}`);
+      .run(item.title, [item.content, ...item.notes.map((n) => n.text)].join("\n"), `${item.category} ${item.tags.join(" ")}`, item.id);
+    await this.indexEmbedding("item", item.id, itemText(item));
   }
 
   private async indexEmbedding(kind: "item" | "entry", id: number, text: string): Promise<void> {
@@ -238,7 +261,7 @@ export class Memory {
     if (!embedder) return 0;
     const missing = this.db
       .prepare(
-        `SELECT 'item' AS kind, i.id AS id, i.title || char(10) || i.content || char(10) || i.category AS text FROM items i
+        `SELECT 'item' AS kind, i.id AS id, '' AS text FROM items i
            WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.kind = 'item' AND e.ref_id = i.id AND e.model = ?)
          UNION ALL
          SELECT 'entry', n.id, n.text FROM entries n
@@ -248,7 +271,7 @@ export class Memory {
       .all(embedder.model, embedder.model, max) as { kind: "item" | "entry"; id: number; text: string }[];
     let done = 0;
     for (const m of missing) {
-      await this.indexEmbedding(m.kind, m.id, m.text);
+      await this.indexEmbedding(m.kind, m.id, m.kind === "item" ? itemText(this.getItem(m.id)!) : m.text);
       if (this.lastEmbeddingError) break;
       done++;
     }

@@ -70,6 +70,20 @@ describe("memory", () => {
     expect(m.getItem(a.id)?.archived).toBe(true); // archived, not destroyed
   });
 
+  it("attaches later additions to an existing memory and finds it by them", async () => {
+    const m = new Memory(db);
+    const fox = await m.saveItem({ category: "story idea", title: "Super fox", content: "A fox gets hit by a car, lives, and gets superpowers" });
+    const e = await m.logEntry("the fox's name is Ember and she can melt asphalt");
+    const updated = await m.addNote(fox.id, "The fox is named Ember and can melt asphalt", e.id);
+    expect(updated!.notes.map((n) => n.text)).toEqual(["The fox is named Ember and can melt asphalt"]);
+    expect(m.getItem(fox.id)!.content).toBe("A fox gets hit by a car, lives, and gets superpowers"); // original untouched
+    const hits = await m.search("Ember asphalt");
+    expect(hits).toHaveLength(1); // the item, not a duplicate of the raw log line
+    expect(hits[0]).toMatchObject({ kind: "item", id: fox.id });
+    expect(hits[0].notes).toHaveLength(1);
+    expect(await m.addNote(999, "x")).toBeNull();
+  });
+
   it("survives an embedding outage and backfills afterwards", async () => {
     let down = true;
     const flaky: Embedder = { model: "fake", embed: async (t) => { if (down) throw new Error("offline"); return fakeEmbedder.embed(t); } };
@@ -104,6 +118,32 @@ describe("assistant", () => {
     expect(model.seen[1].at(-1)).toMatchObject({ role: "tool", toolCallId: "1" });
     expect(model.seen[0][0].content).toContain("memory view");
     expect(a.history().map((h) => h.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("shows the model what is already stored and adds to it instead of duplicating", async () => {
+    const m = new Memory(db);
+    const fox = await m.saveItem({ category: "story idea", title: "Super fox", content: "A fox gets hit by a car, lives, and gets superpowers", tags: ["fox"] });
+    const model = scripted([
+      () => ({ content: "", toolCalls: [{ id: "1", name: "add_to_memory", arguments: JSON.stringify({ id: fox.id, note: "The fox is named Ember", tags: ["Ember", "fox"] }) }] }),
+      () => ({ content: "Added.", toolCalls: [] }),
+    ]);
+    const a = new Assistant(db, m, () => model);
+    const out = await a.handle("oh and the fox is named Ember");
+    const system = model.seen[0][0].content;
+    expect(system).toContain("You are Petunia");
+    expect(system).toContain('"title":"Super fox"'); // found automatically, before the model asked
+    expect(system).not.toContain("oh and the fox is named Ember"); // the new message is not its own context
+    expect(out.assistant.actions).toEqual([{ type: "updated", summary: "Added to story idea: Super fox", itemId: fox.id }]);
+    const item = m.getItem(fox.id)!;
+    expect(item.notes[0].text).toBe("The fox is named Ember");
+    expect(item.tags).toEqual(["fox", "ember"]);
+    expect(m.getEntry(item.notes[0].entry_id!)?.text).toBe("oh and the fox is named Ember");
+    expect(m.listItems()).toHaveLength(1);
+
+    // A later recall question carries the whole memory, additions included.
+    const model2 = scripted([() => ({ content: "ok", toolCalls: [] })]);
+    await new Assistant(db, m, () => model2).handle("oh hey, what was that fox idea?");
+    expect(model2.seen[0][0].content).toContain('"note":"The fox is named Ember"');
   });
 
   it("logs the user's words even when the model is unreachable", async () => {

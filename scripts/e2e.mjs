@@ -31,7 +31,7 @@ await dialog.getByText("Connected.").waitFor();
 await dialog.getByRole("button", { name: "Close" }).click();
 
 // Save a memory by chatting.
-const box = page.getByPlaceholder(/Message Life Hub/);
+const box = page.getByPlaceholder(/Message Petunia/);
 await box.fill("I got a story idea about a guy who gets teleported to mars and it's populated by mexicans");
 await box.press("Enter");
 await page.getByText('I filed that under "story idea"').waitFor();
@@ -44,9 +44,17 @@ await box.press("Enter");
 await page.getByText("Here's what I have").waitFor();
 await shot("2-chat.png");
 
+// New information about the same thing is attached to it, not filed separately.
+await box.fill("also the guy on mars opens a taqueria");
+await box.press("Enter");
+await page.getByText('Added that to "').waitFor();
+await page.locator(".card").filter({ hasText: "1 added later" }).waitFor();
+assert.equal(await page.locator(".card").count(), 1, "the addition must not create a second memory");
+
 // Open the memory from the chat link; the original words are attached.
 await page.locator(".action.link").first().click();
 await page.getByText("Your original words").waitFor();
+await page.locator(".note-row").filter({ hasText: "taqueria" }).waitFor();
 await shot("3-detail.png");
 
 // The search box finds it by meaning, too.
@@ -65,8 +73,8 @@ assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reo
 await page.getByRole("button", { name: "Settings" }).click();
 await page.getByLabel("Service address").fill("http://127.0.0.1:9/v1");
 await page.getByRole("button", { name: "Save", exact: true }).click();
-await page.getByPlaceholder(/Message Life Hub/).fill("remember the gate code is 4411");
-await page.getByPlaceholder(/Message Life Hub/).press("Enter");
+await page.getByPlaceholder(/Message Petunia/).fill("remember the gate code is 4411");
+await page.getByPlaceholder(/Message Petunia/).press("Enter");
 await page.getByRole("alert").filter({ hasText: "still saved to your log" }).waitFor();
 await page.getByPlaceholder(/Search everything/).fill("gate code");
 await page.locator(".card.log").filter({ hasText: "4411" }).waitFor();

@@ -8,6 +8,7 @@ export type Db = DatabaseSync;
  * Layout:
  *  - entries:    append-only log of everything the user said, verbatim. Never edited or deleted.
  *  - items:      organized memories derived from entries (ideas, goals, facts...). Editable.
+ *  - item_notes: things added to an existing memory later, each kept with its date.
  *  - search_fts: keyword index over both.
  *  - embeddings: semantic vectors for both.
  *  - messages:   the chat transcript.
@@ -34,6 +35,14 @@ export function openDb(path: string): Db {
       entry_id INTEGER REFERENCES entries(id),
       archived INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS item_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES items(id),
+      created_at TEXT NOT NULL,
+      text TEXT NOT NULL,
+      entry_id INTEGER REFERENCES entries(id)
+    );
+    CREATE INDEX IF NOT EXISTS item_notes_item ON item_notes(item_id);
     CREATE INDEX IF NOT EXISTS items_category ON items(category, archived);
     CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
       title, content, tags, kind UNINDEXED, ref_id UNINDEXED,

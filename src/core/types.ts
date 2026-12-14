@@ -1,4 +1,13 @@
+/** Something the user added to an existing memory at a later time. */
+export interface ItemNote {
+  id: number;
+  created_at: string;
+  text: string;
+  entry_id: number | null;
+}
+
 export interface Item {
+  notes: ItemNote[];
   id: number;
   created_at: string;
   updated_at: string;
@@ -26,6 +35,7 @@ export interface SearchHit {
   content: string;
   category: string | null;
   tags: string[];
+  notes: ItemNote[];
   score: number;
 }
 

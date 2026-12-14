@@ -27,6 +27,7 @@ export function fakeChat(body) {
   const last = msgs[msgs.length - 1];
   if (last.role === "tool") {
     const data = JSON.parse(last.content);
+    if (data.added) return reply(`Added that to "${data.title}".`);
     if (data.saved) return reply(`Got it. I filed that under "${data.category}".`);
     if (data.results) {
       const mems = data.results.filter((r) => r.type === "memory");
@@ -37,6 +38,8 @@ export function fakeChat(body) {
     return reply("Done.");
   }
   const text = last.content ?? "";
+  const relatedId = /"id":(\d+),"type":"memory"/.exec(body.instructions ?? "")?.[1];
+  if (/\b(also|add that|more on)\b/i.test(text) && relatedId) return reply("", call("add_to_memory", { id: Number(relatedId), note: text }));
   if (/\b(what|which|find|recall|remember when|did i)\b/i.test(text)) return reply("", call("search_memory", { query: text }));
   if (/\bidea\b/i.test(text)) {
     const about = text.replace(/^.*?idea\s*(about|for|:)?\s*/i, "");
@@ -60,7 +63,7 @@ export function fakeResponses(body, res) {
     asChat = { role: "tool", content: last.output };
   } else if (last.role === "user") asChat = last;
   else return fail("last input item must be a user message or a function_call_output");
-  const msg = fakeChat({ messages: [asChat] }).choices[0].message;
+  const msg = fakeChat({ messages: [asChat], instructions: body.instructions }).choices[0].message;
   if (msg.tool_calls) {
     const c = msg.tool_calls[0];
     return { output: [{ type: "reasoning", id: "rs_" + c.id, summary: [] }, { type: "function_call", id: "fc_" + c.id, call_id: c.id, name: c.function.name, arguments: c.function.arguments }] };

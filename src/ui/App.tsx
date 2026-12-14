@@ -5,7 +5,7 @@ const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { m
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 function friendly(error: string): string {
-  if (error.includes("NOT_CONFIGURED")) return "The assistant isn't connected yet. Open Settings and add your API key and model. What you typed was still saved to your log.";
+  if (error.includes("NOT_CONFIGURED")) return "Petunia isn't connected yet. Open Settings and add your API key and model. What you typed was still saved to your log.";
   if (error.includes("fetch failed")) return "Couldn't reach the model service. Check your internet connection. What you typed was still saved to your log.";
   return error;
 }
@@ -44,7 +44,7 @@ export function App() {
       } else {
         const items = await api.list(category);
         if (stale) return;
-        setRows(items.map((i) => ({ kind: "item", id: i.id, created_at: i.created_at, title: i.title, content: i.content, category: i.category, tags: i.tags, score: 0 })));
+        setRows(items.map((i) => ({ kind: "item", id: i.id, created_at: i.created_at, title: i.title, content: i.content, category: i.category, tags: i.tags, notes: i.notes, score: 0 })));
         setSearchNote(null);
       }
     };
@@ -87,18 +87,19 @@ export function App() {
         <div className="list">
           {rows.length === 0 && (
             <div className="empty">
-              {query.trim() ? "Nothing matches that search." : "Nothing here yet. Tell the assistant an idea, a goal, or anything worth remembering."}
+              {query.trim() ? "Nothing matches that search." : "Nothing here yet. Tell Petunia an idea, a goal, or anything worth remembering."}
             </div>
           )}
           {rows.map((r) =>
             r.kind === "item" ? (
               selectedId === r.id ? (
-                <Detail key={"i" + r.id} id={r.id} onClose={() => setSelectedId(null)} onChanged={refresh} />
+                <Detail key={"i" + r.id} id={r.id} version={version} onClose={() => setSelectedId(null)} onChanged={refresh} />
               ) : (
                 <button key={"i" + r.id} className="card" onClick={() => setSelectedId(r.id)}>
                   <div className="card-head"><span className="pill">{r.category}</span><span className="date">{fmtDate(r.created_at)}</span></div>
                   <div className="card-title">{r.title}</div>
                   <div className="card-body">{r.content}</div>
+                  {r.notes.length > 0 && <div className="more">+ {r.notes.length} added later</div>}
                   {r.tags.length > 0 && <div className="tags">{r.tags.map((t) => <span key={t}>#{t}</span>)}</div>}
                 </button>
               )
@@ -139,7 +140,7 @@ function Clock() {
   );
 }
 
-function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
+function Detail({ id, version, onClose, onChanged }: { id: number; version: number; onClose: () => void; onChanged: () => void }) {
   const [data, setData] = useState<{ item: Item; original: Entry | null } | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", content: "", category: "", tags: "" });
@@ -149,7 +150,7 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
       setData(d);
       if (d) setDraft({ title: d.item.title, content: d.item.content, category: d.item.category, tags: d.item.tags.join(", ") });
     });
-  }, [id]);
+  }, [id, version]);
 
   if (!data) return <div className="card open" />;
   const { item, original } = data;
@@ -185,6 +186,14 @@ function Detail({ id, onClose, onChanged }: { id: number; onClose: () => void; o
           <div className="card-title">{item.title}</div>
           <div className="card-body full">{item.content}</div>
           {item.tags.length > 0 && <div className="tags">{item.tags.map((t) => <span key={t}>#{t}</span>)}</div>}
+          {item.notes.length > 0 && (
+            <div className="notes">
+              <div className="section-label">Added later</div>
+              {item.notes.map((n) => (
+                <div key={n.id} className="note-row"><span className="date">{fmtDate(n.created_at)}</span><span>{n.text}</span></div>
+              ))}
+            </div>
+          )}
           {original && (
             <div className="original">
               <div className="section-label">Your original words · {fmtDate(original.created_at)} {fmtTime(original.created_at)}</div>
@@ -238,11 +247,11 @@ function Chat(props: { ui: { view: string; selectedItemId: number | null; search
 
   return (
     <aside className="chat">
-      <div className="section-label pad">Assistant</div>
+      <div className="section-label pad">Petunia</div>
       <div className="messages">
         {messages.length === 0 && !pending && (
           <div className="empty">
-            Tell me things to remember, or ask about something you told me before.
+            I'm Petunia. Tell me things to remember, or ask about something you told me before.
             <br /><br />Try: “I have a story idea about…” or “What was my idea about…?”
           </div>
         )}
@@ -275,7 +284,7 @@ function Chat(props: { ui: { view: string; selectedItemId: number | null; search
       <div className="composer">
         <textarea
           rows={3}
-          placeholder="Message Life Hub…  (Enter to send, Shift+Enter for a new line)"
+          placeholder="Message Petunia…  (Enter to send, Shift+Enter for a new line)"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -325,7 +334,7 @@ function SettingsDialog({ settings, onClose, onSaved }: { settings: Settings; on
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
-        <p className="hint">Life Hub talks to your AI model with your own API key. The key is stored encrypted on this computer and is only sent to the service address below.</p>
+        <p className="hint">Petunia runs on your AI model with your own API key. The key is stored encrypted on this computer and is only sent to the service address below.</p>
         <div className="form">
           <label>API key
             <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={settings.hasApiKey ? "Saved. Leave blank to keep it." : "Paste your key"} />

@@ -12,7 +12,7 @@ Installing a newer release over an older one keeps all your data.
 
 ## What works today
 
-- **Chat with memory.** Tell the assistant an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
+- **Chat with memory.** Tell Petunia (the assistant) an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
 - **Nothing is lost.** Everything you type is written word-for-word to a permanent log before the model is contacted. Organized memories link back to those original words.
 - **Memory browser.** Browse by category, search by keyword and by meaning, edit or archive memories.
 - **Keys:** F11 toggles full screen.
