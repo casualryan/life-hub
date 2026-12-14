@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, type BackupStatus, type Settings, type UpdateInfo } from "./api.ts";
+import { api, type BackupStatus, type CalStatus, type Settings, type UpdateInfo } from "./api.ts";
+import { ConnectGoogle } from "./Calendar.tsx";
 import { friendly } from "./util.ts";
 
-export function SettingsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (s: Settings) => void }) {
+export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settings: Settings; startAt: "main" | "calendar"; onClose: () => void; onSaved: (s: Settings) => void }) {
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState(settings.model);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
@@ -18,7 +19,17 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     setOverlayNote(s.hotkeyProblem ? { ok: false, text: s.hotkeyProblem } : { ok: true, text: "Saved." });
   };
   // The key and model live on their own page so they can't be changed by accident.
-  const [view, setView] = useState<"main" | "api">(settings.hasApiKey ? "main" : "api");
+  const [view, setView] = useState<"main" | "api" | "calendar">(startAt === "calendar" ? "calendar" : settings.hasApiKey ? "main" : "api");
+  const [cal, setCal] = useState<CalStatus | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  useEffect(() => {
+    api.calStatus().then(setCal);
+  }, []);
+  const calChanged = (s: CalStatus) => {
+    setCal(s);
+    onSaved(settings); // refreshes the rest of the app
+    if (s.connected) setView("main");
+  };
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updateNote, setUpdateNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [updateBusy, setUpdateBusy] = useState<"" | "check" | "install">("");
@@ -92,6 +103,20 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     }
   };
 
+  if (view === "calendar" && cal) {
+    return (
+      <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div className="dialog wide" role="dialog" aria-label="Settings">
+          <ConnectGoogle status={cal} onStatus={calChanged} onClose={() => setView("main")} />
+          <div className="row end">
+            <div className="spacer" />
+            <button className="ghost" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (view === "api") {
     return (
       <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -143,6 +168,21 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
               <div className="hint">The API key, model and service address.</div>
             </div>
             <button className="ghost outlined" onClick={() => setView("api")}>Open API settings</button>
+          </div>
+        </section>
+
+        <section aria-label="Google Calendar">
+          <h3>Google Calendar</h3>
+          <div className="setting-line">
+            <div>
+              <div>{!cal ? "…" : cal.connected ? (cal.mode === "service" ? `Connected to ${cal.calendarId}` : "Connected") : "Not connected"}</div>
+              <div className="hint">{cal?.connected ? "Your events show on the Calendar tab and Petunia can schedule for you." : "Tasks and reminders work without it."}</div>
+            </div>
+            {cal?.connected
+              ? (confirmDisconnect
+                ? <div className="row"><button className="ghost outlined" onClick={async () => { setConfirmDisconnect(false); calChanged(await api.calDisconnect()); }}>Yes, disconnect</button><button className="ghost" onClick={() => setConfirmDisconnect(false)}>Keep</button></div>
+                : <button className="ghost outlined" onClick={() => setConfirmDisconnect(true)}>Disconnect</button>)
+              : <button className="ghost outlined" onClick={() => setView("calendar")}>Connect Google Calendar</button>}
           </div>
         </section>
 

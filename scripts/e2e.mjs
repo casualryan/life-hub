@@ -170,19 +170,19 @@ await page.getByText("Not built yet").waitFor();
 
 // Calendar and tasks. Tasks work before Google is connected.
 await tab("Calendar");
-await page.getByText("Connect Google Calendar").waitFor();
+await page.getByText("Google Calendar isn't connected").waitFor();
 await page.getByLabel("Add a task").fill("Buy stamps");
 await page.getByLabel("Add a task").press("Enter");
-const tasksPanel = page.getByRole("complementary", { name: "Tasks" });
+const tasksPanel = page.getByRole("region", { name: "Tasks" });
 await tasksPanel.getByText("Buy stamps").waitFor();
 await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
 await box.press("Enter");
 await page.getByText(/Google Calendar isn't connected, so I couldn't book it/).waitFor();
 await tasksPanel.getByText("Get lunch before the dentist").waitFor();
 await page.locator(".action").filter({ hasText: "Added task: Get lunch before the dentist" }).last().getByRole("button", { name: "Undo" }).click();
-await page.waitForFunction(() => !document.querySelector(".cal-tasks").textContent.includes("Get lunch"));
+await page.waitForFunction(() => !document.querySelector(".cal-side").textContent.includes("Get lunch"));
 // Connect Google (the stand-in "clicks Allow"), then the same request books the event too.
-await page.getByRole("button", { name: "Set up" }).click();
+await page.getByRole("button", { name: "Connect in Settings" }).click();
 await page.getByRole("button", { name: "Sign in with Google instead" }).click();
 await page.getByLabel("Client ID").fill("test-client.apps.googleusercontent.com");
 await page.getByLabel("Client secret").fill("wrong-secret");
@@ -190,25 +190,35 @@ await page.getByRole("button", { name: "Connect", exact: true }).click();
 await page.getByRole("alert").filter({ hasText: "did not recognise the client ID or client secret" }).waitFor();
 await page.getByLabel("Client secret").fill("test-secret");
 await page.getByRole("button", { name: "Connect", exact: true }).click();
-await page.getByText("Google Calendar connected").waitFor();
+await page.getByRole("dialog").getByText("Connected", { exact: true }).waitFor(); // back on the main settings page
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+await page.locator(".connect-title").waitFor({ state: "hidden" });
 await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
 await box.press("Enter");
 await page.getByText("Booked the dentist for Tuesday at 3:00 PM").waitFor();
-const agenda = page.getByLabel("Agenda");
+// The month grid shows it on next Tuesday; picking that day shows the details.
+const tuesday = page.getByRole("gridcell").filter({ hasText: "Dentist" });
+await tuesday.filter({ hasText: "3pm" }).filter({ hasText: "Get lunch before the dentist" }).waitFor();
+assert.match(await tuesday.getAttribute("aria-label"), /^Tuesday/);
+await tuesday.click();
+const agenda = page.getByRole("region", { name: "Selected day" });
 await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).filter({ hasText: "3:00 PM" }).waitFor();
 await agenda.locator(".agenda-item").filter({ hasText: "Get lunch before the dentist" }).waitFor();
 await tasksPanel.getByText(/Reminder Tue, .* 1:00 PM/).waitFor();
 assert.equal(mock.state.google.events.length, 1);
 await shot("18-calendar.png");
 await tasksPanel.getByLabel("Done: Buy stamps").click(); // finished tasks leave the list
-await page.waitForFunction(() => !document.querySelector(".cal-tasks").textContent.includes("Buy stamps"));
+await page.waitForFunction(() => !document.querySelector(".cal-side").textContent.includes("Buy stamps"));
 await page.locator(".action").filter({ hasText: "Added to calendar: Dentist" }).last().getByRole("button", { name: "Undo" }).click();
-await page.waitForFunction(() => !document.querySelector(".agenda").textContent.includes("Dentist"));
+await page.waitForFunction(() => !document.querySelector(".month").textContent.includes("Dentist"));
 assert.equal(mock.state.google.events.length, 0, "undo removes the event from Google");
 
 // The other way to connect: a robot account that the calendar is shared with.
-await page.getByRole("button", { name: "Disconnect" }).click();
-await page.getByRole("button", { name: "Set up" }).click();
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+assert.equal(mock.state.google.tokenRequests.length > 0 && await page.getByRole("dialog").getByText("Connected", { exact: true }).count(), 1, "one click must not disconnect");
+await page.getByRole("button", { name: "Yes, disconnect" }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Connect Google Calendar" }).click();
 await page.getByRole("button", { name: "Choose key file" }).click();
 await page.getByText("life-hub@test-project.iam.gserviceaccount.com").waitFor();
 await page.getByLabel("Your calendar's address").fill("me@example.com");
@@ -217,11 +227,15 @@ await page.getByRole("alert").filter({ hasText: "shared with life-hub@test-proje
 await shot("19-robot.png");
 mock.state.google.service.sharedCalendar = "me@example.com"; // "the user shares their calendar"
 await page.getByRole("button", { name: "Connect", exact: true }).click();
-await page.getByText("Google Calendar connected (me@example.com)").waitFor();
+await page.getByRole("dialog").getByText("Connected to me@example.com").waitFor();
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
 await box.press("Enter");
-await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).waitFor();
+await page.getByRole("gridcell").filter({ hasText: "3pm" }).click();
+await page.getByRole("region", { name: "Selected day" }).locator(".agenda-item.event").filter({ hasText: "Dentist" }).click();
+await page.getByRole("button", { name: "Delete event" }).waitFor();
 assert.equal(mock.state.google.events.length, 1);
+await shot("20-month.png");
 
 // Files: browse, preview, search, pin.
 await tab("Files");

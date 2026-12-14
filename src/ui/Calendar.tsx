@@ -55,8 +55,8 @@ function TaskRow({ t, onChanged }: { t: Task; onChanged: () => void }) {
   );
 }
 
-function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: CalStatus) => void }) {
-  const [open, setOpen] = useState(false);
+/** The Google Calendar connection steps (shown in Settings). */
+export function ConnectGoogle({ status, onStatus, onClose }: { status: CalStatus; onStatus: (s: CalStatus) => void; onClose: () => void }) {
   const [clientId, setClientId] = useState(status.clientId);
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,17 +90,6 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
     setBusy(false);
   };
 
-  if (!open) {
-    return (
-      <div className="connect-card">
-        <div>
-          <div className="connect-title">Connect Google Calendar</div>
-          <div className="hint">See your events here and let Petunia schedule for you. Tasks and reminders already work without it.</div>
-        </div>
-        <button className="primary" onClick={() => setOpen(true)}>Set up</button>
-      </div>
-    );
-  }
   if (way === "service") {
     return (
       <div className="connect-card open">
@@ -130,7 +119,7 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
         {error && <div className="error" role="alert">{error}</div>}
         <div className="row">
           <button className="primary" disabled={busy || !status.serviceEmail || !calendarId.trim()} onClick={() => run(() => api.calConnectService(calendarId))}>{busy ? "Checking…" : "Connect"}</button>
-          <button className="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</button>
+          <button className="ghost" disabled={busy} onClick={onClose}>Back</button>
           <div className="spacer" />
           <button className="link" onClick={() => { setWay("signin"); setError(null); }}>Sign in with Google instead</button>
         </div>
@@ -160,7 +149,7 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
       {error && <div className="error" role="alert">{error}</div>}
       <div className="row">
         <button className="primary" disabled={busy || !clientId.trim() || (!secret.trim() && !status.hasSecret)} onClick={connect}>{busy ? "Waiting for Google in your browser…" : "Connect"}</button>
-        <button className="ghost" disabled={busy} onClick={() => setOpen(false)}>Not now</button>
+        <button className="ghost" disabled={busy} onClick={onClose}>Back</button>
         <div className="spacer" />
         <button className="link" onClick={() => { setWay("service"); setError(null); }}>Use a robot account instead</button>
       </div>
@@ -169,18 +158,24 @@ function ConnectGoogle({ status, onStatus }: { status: CalStatus; onStatus: (s: 
   );
 }
 
-export function CalendarView({ version, onChanged }: { version: number; onChanged: () => void }) {
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+export function CalendarView({ version, onChanged, onOpenSettings }: { version: number; onChanged: () => void; onOpenSettings: () => void }) {
   const [status, setStatus] = useState<CalStatus | null>(null);
-  const [offset, setOffset] = useState(0); // weeks from today
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [selectedDay, setSelectedDay] = useState(() => dayKey(new Date()));
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [newTask, setNewTask] = useState("");
   const { tasks, reload } = useTasks(version, showDone);
 
-  const from = useMemo(() => addDays(startOfDay(new Date()), offset * 7), [offset, version]);
-  const to = useMemo(() => addDays(from, 14), [from]);
+  const todayKey = dayKey(new Date());
+  const month = useMemo(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth() + monthOffset, 1); }, [monthOffset, todayKey]);
+  // Six full weeks, starting on the Sunday on or before the 1st.
+  const from = useMemo(() => addDays(month, -month.getDay()), [month]);
+  const to = useMemo(() => addDays(from, 42), [from]);
 
   useEffect(() => {
     api.calStatus().then(setStatus);
@@ -197,14 +192,22 @@ export function CalendarView({ version, onChanged }: { version: number; onChange
 
   if (!status) return null;
   const changed = () => { reload(); onChanged(); };
-  const days = Array.from({ length: 14 }, (_, i) => addDays(from, i));
+  const days = Array.from({ length: 42 }, (_, i) => addDays(from, i));
   const byDay = new Map<string, { events: CalEvent[]; tasks: Task[] }>(days.map((d) => [dayKey(d), { events: [], tasks: [] }]));
   for (const e of events) for (const k of eventDays(e, from, to)) byDay.get(k)?.events.push(e);
   for (const t of tasks) if (!t.done_at) { const k = taskDay(t); if (k) byDay.get(k)?.tasks.push(t); }
-  const busyDays = days.filter((d) => { const x = byDay.get(dayKey(d))!; return x.events.length || x.tasks.length || dayKey(d) === dayKey(new Date()); });
+  const picked = byDay.get(selectedDay) ?? { events: [], tasks: [] };
+  const pickedDate = new Date(selectedDay + "T12:00");
+  const go = (n: number) => {
+    setMonthOffset(n);
+    const now = new Date();
+    setSelectedDay(n === 0 ? dayKey(now) : dayKey(new Date(now.getFullYear(), now.getMonth() + n, 1)));
+    setOpenEvent(null);
+  };
   const addTask = async () => {
     if (!newTask.trim()) return;
-    await api.taskAdd({ title: newTask });
+    // A task added while another day is picked is due that day.
+    await api.taskAdd({ title: newTask, ...(selectedDay !== todayKey ? { due: selectedDay } : {}) });
     setNewTask("");
     changed();
   };
@@ -213,63 +216,88 @@ export function CalendarView({ version, onChanged }: { version: number; onChange
     <div className="page calendar">
       <div className="cal-main">
         <div className="cal-head">
-          <h1>Calendar</h1>
+          <h1>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h1>
           <div className="spacer" />
-          <button className="ghost outlined" aria-label="Earlier" onClick={() => setOffset(offset - 1)}>‹</button>
-          <button className="ghost outlined" disabled={offset === 0} onClick={() => setOffset(0)}>Today</button>
-          <button className="ghost outlined" aria-label="Later" onClick={() => setOffset(offset + 1)}>›</button>
+          <button className="ghost outlined" aria-label="Previous month" onClick={() => go(monthOffset - 1)}>‹</button>
+          <button className="ghost outlined" disabled={monthOffset === 0 && selectedDay === todayKey} onClick={() => go(0)}>Today</button>
+          <button className="ghost outlined" aria-label="Next month" onClick={() => go(monthOffset + 1)}>›</button>
         </div>
-        <div className="cal-range">
-          {from.toLocaleDateString(undefined, { month: "long", day: "numeric" })} – {addDays(to, -1).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}
-          {status.connected && <> · Google Calendar connected{status.mode === "service" ? ` (${status.calendarId})` : ""} <button className="link" onClick={async () => setStatus(await api.calDisconnect())}>Disconnect</button></>}
-        </div>
-        {!status.connected && <ConnectGoogle status={status} onStatus={(s) => { setStatus(s); onChanged(); }} />}
+        {!status.connected && (
+          <div className="connect-card">
+            <div>
+              <div className="connect-title">Google Calendar isn't connected</div>
+              <div className="hint">Connect it to see your events here and let Petunia schedule for you. Tasks and reminders work without it.</div>
+            </div>
+            <button className="primary" onClick={onOpenSettings}>Connect in Settings</button>
+          </div>
+        )}
         {error && <div className="error" role="alert">{error}</div>}
-        <div className="agenda" aria-label="Agenda">
-          {busyDays.map((d) => {
-            const x = byDay.get(dayKey(d))!;
+        <div className="month" role="grid" aria-label="Month">
+          {WEEKDAYS.map((w) => <div key={w} className="month-weekday" role="columnheader">{w}</div>)}
+          {days.map((d) => {
+            const k = dayKey(d);
+            const x = byDay.get(k)!;
+            const items = [
+              ...x.events.map((e) => ({ key: e.id, text: e.title, time: e.allDay || dayKey(new Date(e.start)) !== k ? "" : time(e.start).replace(":00", "").replace(" ", "").toLowerCase(), task: false })),
+              ...x.tasks.map((t) => ({ key: "t" + t.id, text: t.title, time: "", task: true })),
+            ];
             return (
-              <section key={dayKey(d)} className={"agenda-day" + (dayKey(d) === dayKey(new Date()) ? " today" : "")}>
-                <h2>{dayLabel(d)}</h2>
-                {!x.events.length && !x.tasks.length && <div className="agenda-empty">Nothing scheduled.</div>}
-                {x.events.map((e) => (
-                  <div key={e.id} className={"agenda-item event" + (selected === e.id ? " open" : "")}>
-                    <button className="agenda-row" onClick={() => setSelected(selected === e.id ? null : e.id)}>
-                      <span className="agenda-time">{e.allDay ? "All day" : dayKey(new Date(e.start)) === dayKey(d) ? time(e.start) : "Continues"}</span>
-                      <span className="agenda-title">{e.title}</span>
-                      {e.location && <span className="agenda-where">{e.location}</span>}
-                    </button>
-                    {selected === e.id && (
-                      <div className="agenda-detail">
-                        {!e.allDay && <div>{time(e.start)} – {time(e.end)}</div>}
-                        {e.description && <div className="agenda-desc">{e.description}</div>}
-                        <div className="row">
-                          {e.link && <button className="ghost outlined" onClick={() => api.calOpen(e.link!)}>Open in Google Calendar</button>}
-                          <button className="ghost outlined" onClick={async () => { try { await api.calDeleteEvent(e.id); } catch (err) { setError((err as Error).message); } setSelected(null); onChanged(); }}>Delete event</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+              <button
+                key={k}
+                role="gridcell"
+                aria-label={d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                aria-selected={k === selectedDay}
+                className={"month-day" + (d.getMonth() !== month.getMonth() ? " other" : "") + (k === todayKey ? " today" : "") + (k === selectedDay ? " selected" : "")}
+                onClick={() => { setSelectedDay(k); setOpenEvent(null); }}
+              >
+                <span className="month-num">{d.getDate()}</span>
+                {items.slice(0, 3).map((i) => (
+                  <span key={i.key} className={"month-chip" + (i.task ? " task" : "")}>{i.time && <span className="chip-time">{i.time}</span>}{i.text}</span>
                 ))}
-                {x.tasks.map((t) => (
-                  <div key={"t" + t.id} className="agenda-item">
-                    <div className="agenda-row">
-                      <span className="agenda-time">{taskTime(t) ?? "Task"}</span>
-                      <span className="agenda-title">{t.title}</span>
-                    </div>
-                  </div>
-                ))}
-              </section>
+                {items.length > 3 && <span className="month-more">+{items.length - 3} more</span>}
+              </button>
             );
           })}
         </div>
       </div>
-      <aside className="cal-tasks" aria-label="Tasks">
-        <h2>Tasks and reminders</h2>
-        <input className="task-add" aria-label="Add a task" placeholder="Add a task, then Enter" value={newTask} onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void addTask()} />
-        {tasks.length === 0 && <div className="agenda-empty">No tasks. Add one above, or tell Petunia "remind me to…".</div>}
-        {tasks.map((t) => <TaskRow key={t.id} t={t} onChanged={changed} />)}
-        <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? "Hide finished" : "Show finished"}</button>
+
+      <aside className="cal-side">
+        <section className="cal-panel" aria-label="Selected day">
+          <h2>{dayLabel(pickedDate)}</h2>
+          {!picked.events.length && !picked.tasks.length && <div className="agenda-empty">Nothing scheduled.</div>}
+          {picked.events.map((e) => (
+            <div key={e.id} className={"agenda-item event" + (openEvent === e.id ? " open" : "")}>
+              <button className="agenda-row" onClick={() => setOpenEvent(openEvent === e.id ? null : e.id)}>
+                <span className="agenda-time">{e.allDay ? "All day" : dayKey(new Date(e.start)) === selectedDay ? time(e.start) : "Continues"}</span>
+                <span className="agenda-title">{e.title}</span>
+              </button>
+              {openEvent === e.id && (
+                <div className="agenda-detail">
+                  {!e.allDay && <div>{time(e.start)} – {time(e.end)}</div>}
+                  {e.location && <div>{e.location}</div>}
+                  {e.description && <div className="agenda-desc">{e.description}</div>}
+                  <div className="row wrap">
+                    {e.link && <button className="ghost outlined" onClick={() => api.calOpen(e.link!)}>Open in Google Calendar</button>}
+                    <button className="ghost outlined" onClick={async () => { try { await api.calDeleteEvent(e.id); } catch (err) { setError((err as Error).message); } setOpenEvent(null); onChanged(); }}>Delete event</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+          {picked.tasks.map((t) => (
+            <div key={"t" + t.id} className="agenda-item">
+              <div className="agenda-row"><span className="agenda-time">{taskTime(t) ?? "Task"}</span><span className="agenda-title">{t.title}</span></div>
+            </div>
+          ))}
+        </section>
+
+        <section className="cal-panel" aria-label="Tasks">
+          <h2>Tasks and reminders</h2>
+          <input className="task-add" aria-label="Add a task" placeholder={selectedDay === todayKey ? "Add a task, then Enter" : `Add a task for ${pickedDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, then Enter`} value={newTask} onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void addTask()} />
+          {tasks.length === 0 && <div className="agenda-empty">No tasks. Add one above, or tell Petunia "remind me to…".</div>}
+          {tasks.map((t) => <TaskRow key={t.id} t={t} onChanged={changed} />)}
+          <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? "Hide finished" : "Show finished"}</button>
+        </section>
       </aside>
     </div>
   );

@@ -16,7 +16,8 @@ type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "
 
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettingsAt] = useState<false | "main" | "calendar">(false);
+  const setShowSettings = (open: boolean) => setShowSettingsAt(open ? "main" : false);
   const [tab, setTab] = useState<Tab>("home");
   const [page, setPage] = useState<MemoryPage>({ name: "list" });
   const [petuniaOpen, setPetuniaOpen] = useState(() => localStorage.getItem("petunia") !== "closed");
@@ -186,7 +187,7 @@ export function App() {
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
           {tab === "files" && <FilesView onContext={onFileContext} version={version} />}
-          {tab === "calendar" && <CalendarView version={version} onChanged={refresh} />}
+          {tab === "calendar" && <CalendarView version={version} onChanged={refresh} onOpenSettings={() => setShowSettingsAt("calendar")} />}
           {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
         </main>
 
@@ -196,7 +197,7 @@ export function App() {
       <AppsStrip />
 
       {showSettings && settings && (
-        <SettingsDialog settings={settings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />
+        <SettingsDialog settings={settings} startAt={showSettings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />
       )}
     </div>
   );

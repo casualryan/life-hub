@@ -41,7 +41,7 @@ export function parseWindowList(json: string, ownPids: number[] = []): OpenApp[]
     const name = String(r?.name ?? "").trim();
     const title = String(r?.title ?? "").trim();
     if (!Number.isInteger(pid) || pid <= 0 || !name || !title) continue;
-    if (ownPids.includes(pid) || HIDDEN.has(name.toLowerCase())) continue;
+    if (ownPids.includes(pid) || HIDDEN.has(name.toLowerCase()) || /^rzmonitor/i.test(title)) continue; // helper windows, not programs
     apps.push({ pid, name, title, path: typeof r.path === "string" && r.path ? r.path : null });
   }
   return apps.sort((a, b) => a.name.localeCompare(b.name) || a.title.localeCompare(b.title));
