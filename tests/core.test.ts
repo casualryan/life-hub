@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { migrate, openDb, type Db } from "../src/core/db.ts";
 import { Memory, ftsQuery, type Embedder } from "../src/core/memory.ts";
 import { CHAT_IDLE_MINUTES, Assistant } from "../src/core/assistant.ts";
@@ -12,6 +12,9 @@ import { createServer } from "node:http";
 import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
 import { activateApp, activateScript, listOpenApps, parseWindowList } from "../src/core/apps.ts";
 import { transcribe } from "../src/core/llm.ts";
+import { Tasks } from "../src/core/tasks.ts";
+import { GoogleCalendar } from "../src/core/google.ts";
+import { plannerPrompt, registerPlannerUndo, runPlannerTool } from "../src/core/planner.ts";
 import { FilePlans } from "../src/core/fileops.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../src/core/files.ts";
 import { tmpdir } from "node:os";
@@ -473,6 +476,171 @@ describe("files", () => {
   });
 });
 
+describe("tasks and reminders", () => {
+  it("keeps tasks in order, rings each reminder once, and rings again when it is moved", () => {
+    const tasks = new Tasks(db);
+    const later = tasks.add({ title: "Later", due: "2030-05-02" });
+    const sooner = tasks.add({ title: "Sooner", due: "2030-05-01T09:00", remind_at: "2030-05-01T08:00" });
+    const someday = tasks.add({ title: "Someday" });
+    expect(tasks.list().map((t) => t.title)).toEqual(["Sooner", "Later", "Someday"]);
+    expect(later.due).toBe("2030-05-02");
+    expect(sooner.remind_at).toBe(new Date("2030-05-01T08:00").toISOString());
+
+    expect(tasks.takeDueReminders(new Date("2030-05-01T07:59"))).toEqual([]);
+    expect(tasks.takeDueReminders(new Date("2030-05-01T08:00")).map((t) => t.title)).toEqual(["Sooner"]);
+    expect(tasks.takeDueReminders(new Date("2030-05-01T08:05"))).toEqual([]);
+    tasks.update(sooner.id, { remind_at: "2030-05-01T08:30" });
+    expect(tasks.takeDueReminders(new Date("2030-05-01T08:31"))).toHaveLength(1);
+
+    tasks.update(someday.id, { done: true });
+    expect(tasks.list().map((t) => t.title)).toEqual(["Sooner", "Later"]);
+    expect(tasks.list({ includeDone: true }).map((t) => t.title)).toEqual(["Sooner", "Later", "Someday"]);
+    tasks.update(sooner.id, { remind_at: "2030-06-01T08:00", done: true });
+    expect(tasks.takeDueReminders(new Date("2031-01-01"))).toEqual([]); // finished tasks stay quiet
+    tasks.remove(later.id);
+    expect(tasks.get(later.id)).toBeNull();
+    expect(() => tasks.add({ title: " " })).toThrow("needs a title");
+    expect(() => tasks.add({ title: "x", remind_at: "next tuesday" })).toThrow("2026-12-15T15:00");
+    expect(tasks.update(sooner.id, { due: "" }).due).toBeNull();
+  });
+});
+
+describe("google calendar", () => {
+  let mock: Awaited<ReturnType<typeof startMockLlm>>;
+  let saved: string | null;
+  const endpoints = () => { const base = mock.url.replace(/\/v1$/, "/google"); return { auth: base + "/auth", token: base + "/token", api: base + "/calendar/v3" }; };
+  const browser = async (url: string) => void (await fetch(url)); // "the user clicks Allow"
+  const make = (client = { clientId: "test-client.apps.googleusercontent.com", clientSecret: "test-secret" }) =>
+    new GoogleCalendar(() => client, { load: () => saved, save: (t) => (saved = t) }, endpoints(), () => "America/Chicago");
+  beforeEach(async () => { mock = await startMockLlm(); saved = null; });
+  afterEach(() => mock.server.close());
+
+  it("signs in through the browser and keeps the lasting sign-in", async () => {
+    const cal = make();
+    expect(cal.connected).toBe(false);
+    await expect(cal.listEvents(new Date(), new Date())).rejects.toThrow("not connected");
+    await cal.connect(browser);
+    expect(cal.connected).toBe(true);
+    expect(saved).toBe("rt-1");
+    const first = mock.state.google.tokenRequests[0];
+    expect(first.grant_type).toBe("authorization_code");
+    expect(first.code_verifier.length).toBeGreaterThan(42);
+    // A later start of the app has only the stored sign-in and gets a new access token by itself.
+    const again = make();
+    expect(await again.listEvents(new Date("2030-01-01"), new Date("2030-02-01"))).toEqual([]);
+    expect(mock.state.google.tokenRequests.at(-1).grant_type).toBe("refresh_token");
+  });
+
+  it("rejects wrong credentials and a sign-in that was not started here", async () => {
+    await expect(make({ clientId: "nope", clientSecret: "nope" }).connect(browser)).rejects.toThrow("did not recognise");
+    await expect(make({ clientId: "", clientSecret: "" }).connect(browser)).rejects.toThrow("client ID");
+    // Someone else calling the one-time address with a made-up state gets nowhere.
+    const cal = make();
+    await expect(cal.connect(async (url) => {
+      const redirect = new URL(url).searchParams.get("redirect_uri");
+      expect((await fetch(`${redirect}/?code=stolen&state=wrong`)).status).toBe(400);
+    }, 300)).rejects.toThrow("took too long");
+    expect(saved).toBeNull();
+    await expect(cal.connect(async (url) => { const u = new URL(url).searchParams; await fetch(`${u.get("redirect_uri")}/?error=access_denied&state=${u.get("state")}`); })).rejects.toThrow("not granted");
+  });
+
+  it("creates, lists, moves and deletes events", async () => {
+    const cal = make();
+    await cal.connect(browser);
+    const dentist = await cal.createEvent({ title: "Dentist", start: "2030-03-05T15:00", location: "Main St" });
+    expect(dentist).toMatchObject({ title: "Dentist", allDay: false, location: "Main St", start: new Date("2030-03-05T15:00").toISOString(), end: new Date("2030-03-05T16:00").toISOString() });
+    expect(mock.state.google.events[0].start.timeZone).toBe("America/Chicago");
+    const trip = await cal.createEvent({ title: "Trip", start: "2030-03-07", end: "2030-03-09" });
+    expect(trip).toMatchObject({ allDay: true, start: "2030-03-07", end: "2030-03-09" });
+    expect(mock.state.google.events[1].end.date).toBe("2030-03-10"); // Google counts the end day as exclusive
+
+    expect((await cal.listEvents(new Date("2030-03-01T00:00"), new Date("2030-03-31T00:00"))).map((e) => e.title)).toEqual(["Dentist", "Trip"]);
+    expect(await cal.listEvents(new Date("2030-03-06T00:00"), new Date("2030-03-06T23:00"))).toEqual([]);
+
+    const moved = await cal.updateEvent(dentist.id, { start: "2030-03-06T10:30" });
+    expect(moved.end).toBe(new Date("2030-03-06T11:30").toISOString()); // still one hour long
+    expect((await cal.updateEvent(trip.id, { start: "2030-03-10" })).end).toBe("2030-03-12");
+    expect((await cal.updateEvent(dentist.id, { title: "Dentist (cleaning)" })).start).toBe(moved.start);
+
+    await cal.deleteEvent(dentist.id);
+    await expect(cal.getEvent(dentist.id)).rejects.toThrow("no longer on the calendar");
+    await expect(cal.createEvent({ title: "Backwards", start: "2030-03-05T15:00", end: "2030-03-05T14:00" })).rejects.toThrow("ends before it starts");
+    await expect(cal.createEvent({ title: "", start: "2030-03-05" })).rejects.toThrow("needs a title");
+  });
+
+  it("recovers from an expired access token, and says so when Google has signed the app out", async () => {
+    const cal = make();
+    await cal.connect(browser);
+    mock.state.google.accessTokens.clear(); // Google forgets the short-lived token
+    expect(await cal.listEvents(new Date("2030-01-01"), new Date("2030-01-02"))).toEqual([]);
+    mock.state.google.accessTokens.clear();
+    mock.state.google.refreshToken = "revoked-elsewhere";
+    await expect(cal.listEvents(new Date("2030-01-01"), new Date("2030-01-02"))).rejects.toThrow("signed Life Hub out");
+    expect(cal.connected).toBe(false);
+  });
+
+  it("lets Petunia schedule an appointment with a reminder, and undoes both", async () => {
+    const cal = make();
+    await cal.connect(browser);
+    const m = new Memory(db);
+    const changes = new Changes(db, m);
+    const planner = { tasks: new Tasks(db), calendar: cal };
+    registerPlannerUndo(changes, planner);
+    const seen: LlmMessage[][] = [];
+    const script = [
+      [{ name: "create_event", args: { title: "Dentist", start: "2030-03-05T15:00" } }, { name: "add_task", args: { title: "Get lunch before the dentist", remind_at: "2030-03-05T13:00" } }],
+      [{ name: "list_events", args: { from: "2030-03-05", to: "2030-03-05" } }, { name: "list_tasks", args: {} }],
+    ];
+    const model: ChatModel = { complete: async (msgs, tools) => {
+      seen.push(structuredClone(msgs));
+      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(["add_task", "create_event", "save_memory"]));
+      const calls = script.shift();
+      return calls ? { content: "", toolCalls: calls.map((c, i) => ({ id: `${script.length}-${i}`, name: c.name, arguments: JSON.stringify(c.args) })) } : { content: "Done.", toolCalls: [] };
+    } };
+    const a = new Assistant(db, m, changes, () => model, undefined, planner);
+    const out = await a.handle("dentist tuesday at 3, remind me 2 hours before to get lunch");
+    expect(seen[0][0].content).toContain("Google Calendar is connected");
+    const results = seen[2].filter((x) => x.role === "tool").map((x) => JSON.parse(x.content));
+    expect(results[2].events).toEqual([{ id: "ev1", title: "Dentist", start: "2030-03-05T15:00 (Tue)", end: "2030-03-05T16:00 (Tue)" }]);
+    expect(results[3].tasks).toMatchObject([{ title: "Get lunch before the dentist", remind_at: "2030-03-05T13:00 (Tue)", done: false }]);
+    const undoable = out.assistant.actions.filter((x) => x.changeId);
+    expect(undoable.map((x) => x.summary.split(":")[0])).toEqual(["Added to calendar", "Added task"]);
+    for (const x of undoable) await changes.undo(x.changeId!);
+    expect(mock.state.google.events).toEqual([]);
+    expect(planner.tasks.list()).toEqual([]);
+  });
+
+  it("changes and deletes through Petunia with undo, and explains when the calendar is not connected", async () => {
+    const cal = make();
+    const m = new Memory(db);
+    const changes = new Changes(db, m);
+    const planner = { tasks: new Tasks(db), calendar: cal };
+    registerPlannerUndo(changes, planner);
+    const actions: any[] = [];
+    await expect(runPlannerTool("create_event", { title: "X", start: "2030-03-05" }, planner, changes, actions)).rejects.toThrow("not connected");
+    expect(plannerPrompt(planner).join("\n")).toContain("NOT connected");
+    await cal.connect(browser);
+    const made: any = await runPlannerTool("create_event", { title: "Lunch", start: "2030-03-05T12:00" }, planner, changes, actions);
+    await runPlannerTool("update_event", { id: made.event.id, start: "2030-03-05T13:00", title: "Late lunch" }, planner, changes, actions);
+    await changes.undo(actions.at(-1).changeId);
+    expect(await cal.getEvent(made.event.id)).toMatchObject({ title: "Lunch", start: new Date("2030-03-05T12:00").toISOString(), end: new Date("2030-03-05T13:00").toISOString() });
+    await runPlannerTool("delete_event", { id: made.event.id }, planner, changes, actions);
+    expect(mock.state.google.events).toEqual([]);
+    await changes.undo(actions.at(-1).changeId);
+    expect(mock.state.google.events.map((e: any) => e.summary)).toEqual(["Lunch"]);
+
+    const t: any = await runPlannerTool("add_task", { title: "Call mom", due: "2030-03-06" }, planner, changes, actions);
+    await runPlannerTool("update_task", { id: t.task.id, done: true }, planner, changes, actions);
+    expect(actions.at(-1).summary).toBe("Marked done: Call mom");
+    await changes.undo(actions.at(-1).changeId);
+    expect(planner.tasks.get(t.task.id)!.done_at).toBeNull();
+    await runPlannerTool("delete_task", { id: t.task.id }, planner, changes, actions);
+    expect(planner.tasks.list()).toEqual([]);
+    await changes.undo(actions.at(-1).changeId);
+    expect(planner.tasks.list().map((x) => x.title)).toEqual(["Call mom"]);
+  });
+});
+
 describe("conversations", () => {
   function setup() {
     const m = new Memory(db);
@@ -673,7 +841,7 @@ describe("file plans", () => {
 
   it("offers no file tools when file access is not set up", async () => {
     const m = new Memory(db);
-    const model: ChatModel = { complete: async (msgs, tools) => { expect(tools.map((t) => t.name)).not.toContain("find_files"); expect(msgs[0].content).toContain("files are not connected"); return { content: "ok", toolCalls: [] }; } };
+    const model: ChatModel = { complete: async (msgs, tools) => { expect(tools.map((t) => t.name)).not.toContain("find_files"); expect(msgs[0].content).toContain("Calendar and tasks are not connected here"); expect(msgs[0].content).not.toContain("propose_file_plan"); return { content: "ok", toolCalls: [] }; } };
     await new Assistant(db, m, new Changes(db, m), () => model).handle("hi");
   });
 });

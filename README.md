@@ -12,10 +12,12 @@ Installing a newer release over an older one keeps all your data.
 
 ## What works today
 
-- **Tabs.** Home, Memory, Files, Calendar and Apps across the top, with Petunia docked on the right of every tab (Ctrl+. hides or shows her). Calendar and Apps are placeholders for now.
+- **Tabs.** Home, Memory, Files, Calendar and Apps across the top, with Petunia docked on the right of every tab (Ctrl+. hides or shows her). Apps is a placeholder for now.
 - **Files.** Browse your folders and drives, preview images and text, search names inside any folder, pin folders you use often, and open files in their usual program. Browsing never changes anything.
 - **Overlay.** Ctrl+Alt+Space shows or hides Life Hub from anywhere; Ctrl+Alt+N opens a small quick-capture box to tell Petunia something without leaving what you're doing. Both shortcuts can be changed in Settings, where you can also have Life Hub open when Windows starts. Closing the window keeps it running next to the clock; right-click that icon to quit.
 - **Updates.** Settings → Check for updates looks at this repository's releases, downloads the newest installer, checks it arrived intact and installs it. This only works while the repository is public.
+- **Tasks and reminders.** Tell Petunia "remind me at 1 to get lunch" or add tasks on the Calendar tab. Reminders pop up as Windows notifications while Life Hub is running (including in the tray). No Google needed.
+- **Calendar.** Connect your Google Calendar on the Calendar tab (a one-time setup with your own free Google client ID; the steps are shown there). Then the tab shows two weeks of events, and Petunia can look at, add, move and delete events. Every change she makes has an Undo.
 - **Conversations.** Petunia only looks at the current conversation. It restarts by itself after 30 quiet minutes, or when you press New chat. Old messages stay on screen and memories are unaffected.
 - **Dictation.** Click the microphone in the chat or the quick-capture box, speak, click again. The recording goes to the speech-to-text model set in API settings (default `gpt-4o-mini-transcribe`, same key) and the words appear in the box for you to check before sending.
 - **Apps strip.** A bar along the bottom shows the programs open in Windows; click one to switch to it.

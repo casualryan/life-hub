@@ -4,6 +4,10 @@ import type { UpdateInfo } from "../core/update.ts";
 export type { UpdateInfo };
 import type { OpenApp } from "../core/apps.ts";
 export type OpenAppInfo = OpenApp & { icon: string | null };
+import type { Task, TaskInput } from "../core/tasks.ts";
+import type { CalEvent } from "../core/google.ts";
+export type { CalEvent, Task, TaskInput };
+export interface CalStatus { connected: boolean; clientId: string; hasSecret: boolean }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -11,7 +15,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -64,6 +68,17 @@ export const api = {
   transcribe: (audio: Uint8Array, mimeType: string) => call<string>("dictation:transcribe", audio, mimeType),
   appsList: () => call<OpenAppInfo[]>("apps:list"),
   appsActivate: (pid: number) => call<void>("apps:activate", pid),
+  tasks: (includeDone = false) => call<Task[]>("tasks:list", includeDone),
+  taskAdd: (input: TaskInput) => call<Task>("tasks:add", input),
+  taskUpdate: (id: number, patch: TaskInput) => call<Task>("tasks:update", id, patch),
+  taskRemove: (id: number) => call<void>("tasks:remove", id),
+  calStatus: () => call<CalStatus>("calendar:status"),
+  calSetClient: (c: { clientId: string; clientSecret?: string }) => call<CalStatus>("calendar:setClient", c),
+  calConnect: () => call<CalStatus>("calendar:connect"),
+  calDisconnect: () => call<CalStatus>("calendar:disconnect"),
+  calEvents: (from: Date, to: Date) => call<CalEvent[]>("calendar:events", from.toISOString(), to.toISOString()),
+  calDeleteEvent: (id: string) => call<void>("calendar:deleteEvent", id),
+  calOpen: (url: string) => call<void>("calendar:open", url),
   updateCheck: () => call<UpdateInfo>("update:check"),
   updateInstall: () => call<{ installer: string; started: boolean }>("update:install"),
   getSettings: () => call<Settings>("settings:get"),

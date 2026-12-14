@@ -25,7 +25,7 @@ const FAKE_APPS = JSON.stringify([
   { pid: 7, name: "TextInputHost", title: "Windows Input Experience", path: null },
 ]);
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -160,8 +160,45 @@ await page.getByText("Good morning. You have been busy").waitFor();
 await page.locator(".main .card").filter({ hasText: "Mars book" }).first().waitFor();
 await page.waitForTimeout(400); // let the tab transition finish
 await shot("7-today.png");
-await tab("Calendar");
+await tab("Apps");
 await page.getByText("Not built yet").waitFor();
+
+// Calendar and tasks. Tasks work before Google is connected.
+await tab("Calendar");
+await page.getByText("Connect Google Calendar").waitFor();
+await page.getByLabel("Add a task").fill("Buy stamps");
+await page.getByLabel("Add a task").press("Enter");
+const tasksPanel = page.getByRole("complementary", { name: "Tasks" });
+await tasksPanel.getByText("Buy stamps").waitFor();
+await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
+await box.press("Enter");
+await page.getByText(/Google Calendar isn't connected, so I couldn't book it/).waitFor();
+await tasksPanel.getByText("Get lunch before the dentist").waitFor();
+await page.locator(".action").filter({ hasText: "Added task: Get lunch before the dentist" }).last().getByRole("button", { name: "Undo" }).click();
+await page.waitForFunction(() => !document.querySelector(".cal-tasks").textContent.includes("Get lunch"));
+// Connect Google (the stand-in "clicks Allow"), then the same request books the event too.
+await page.getByRole("button", { name: "Set up" }).click();
+await page.getByLabel("Client ID").fill("test-client.apps.googleusercontent.com");
+await page.getByLabel("Client secret").fill("wrong-secret");
+await page.getByRole("button", { name: "Connect", exact: true }).click();
+await page.getByRole("alert").filter({ hasText: "did not recognise the client ID or client secret" }).waitFor();
+await page.getByLabel("Client secret").fill("test-secret");
+await page.getByRole("button", { name: "Connect", exact: true }).click();
+await page.getByText("Google Calendar connected").waitFor();
+await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
+await box.press("Enter");
+await page.getByText("Booked the dentist for Tuesday at 3:00 PM").waitFor();
+const agenda = page.getByLabel("Agenda");
+await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).filter({ hasText: "3:00 PM" }).waitFor();
+await agenda.locator(".agenda-item").filter({ hasText: "Get lunch before the dentist" }).waitFor();
+await tasksPanel.getByText(/Reminder Tue, .* 1:00 PM/).waitFor();
+assert.equal(mock.state.google.events.length, 1);
+await shot("18-calendar.png");
+await tasksPanel.getByLabel("Done: Buy stamps").click(); // finished tasks leave the list
+await page.waitForFunction(() => !document.querySelector(".cal-tasks").textContent.includes("Buy stamps"));
+await page.locator(".action").filter({ hasText: "Added to calendar: Dentist" }).last().getByRole("button", { name: "Undo" }).click();
+await page.waitForFunction(() => !document.querySelector(".agenda").textContent.includes("Dentist"));
+assert.equal(mock.state.google.events.length, 0, "undo removes the event from Google");
 
 // Files: browse, preview, search, pin.
 await tab("Files");

@@ -1,4 +1,7 @@
-import { session } from "electron";
+import { Notification, session } from "electron";
+import { Tasks } from "../core/tasks.ts";
+import { GOOGLE, GoogleCalendar } from "../core/google.ts";
+import { registerPlannerUndo } from "../core/planner.ts";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
@@ -46,6 +49,21 @@ function readApiKey(): string {
     }
   }
   return stored.startsWith("plain:") ? stored.slice(6) : "";
+}
+
+/** Secrets other than the API key (Google sign-in), stored the same encrypted way. */
+function readSecret(name: string): string | null {
+  const stored = kvGet(db, name);
+  if (!stored) return null;
+  try {
+    if (stored.startsWith("enc:")) return safeStorage.decryptString(Buffer.from(stored.slice(4), "base64"));
+  } catch {
+    return null;
+  }
+  return stored.startsWith("plain:") ? stored.slice(6) : null;
+}
+function writeSecret(name: string, value: string | null): void {
+  kvSet(db, name, !value ? "" : safeStorage.isEncryptionAvailable() ? "enc:" + safeStorage.encryptString(value).toString("base64") : "plain:" + value);
 }
 
 function writeApiKey(key: string): void {
@@ -100,7 +118,33 @@ const plans = new FilePlans(db, {
   blocked: () => [join(app.getPath("home"), "AppData"), dataDir],
   trash: (path) => shell.trashItem(path),
 });
-const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") });
+const tasks = new Tasks(db);
+const googleBase = process.env.LIFEHUB_GOOGLE_BASE; // the automated test's stand-in for Google
+const calendar = new GoogleCalendar(
+  () => {
+    const clientId = kvGet(db, "googleClientId") || "";
+    const clientSecret = readSecret("googleClientSecret") || "";
+    return clientId && clientSecret ? { clientId, clientSecret } : null;
+  },
+  { load: () => readSecret("googleRefresh"), save: (t) => writeSecret("googleRefresh", t) },
+  googleBase ? { auth: googleBase + "/auth", token: googleBase + "/token", api: googleBase + "/calendar/v3" } : GOOGLE,
+);
+const planner = { tasks, calendar };
+registerPlannerUndo(changes, planner);
+const calendarStatus = () => ({ connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
+const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner);
+
+function showReminders() {
+  for (const t of tasks.takeDueReminders()) {
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: "Reminder", body: t.title + (t.notes ? "\n" + t.notes : ""), icon: trayIcon(64) });
+      n.on("click", () => showMain());
+      n.show();
+    }
+    mainWindow?.webContents.send("reminder", t.title);
+    mainWindow?.webContents.send("data:changed");
+  }
+}
 const tidy = new Tidy(db, memory, changes, getModel);
 
 /** Where backups and exports go. Pointing it inside a cloud-synced folder gives off-computer copies. */
@@ -295,6 +339,31 @@ const handlers: Record<string, Handler> = {
     if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
     await activateApp(Number(pid));
   },
+  "tasks:list": (includeDone?: boolean) => tasks.list({ includeDone: !!includeDone }),
+  "tasks:add": (input) => tasks.add(input ?? {}),
+  "tasks:update": (id: number, patch) => tasks.update(Number(id), patch ?? {}),
+  "tasks:remove": (id: number) => tasks.remove(Number(id)),
+  "calendar:status": () => calendarStatus(),
+  "calendar:setClient": (c: { clientId: string; clientSecret?: string }) => {
+    kvSet(db, "googleClientId", String(c.clientId ?? "").trim());
+    if (c.clientSecret?.trim()) writeSecret("googleClientSecret", c.clientSecret.trim());
+    return calendarStatus();
+  },
+  "calendar:connect": async () => {
+    // In the test there is no browser; "clicking Allow" is simply visiting the address.
+    await calendar.connect(googleBase ? async (url) => void (await fetch(url)) : (url) => shell.openExternal(url));
+    showMain();
+    return calendarStatus();
+  },
+  "calendar:disconnect": () => {
+    calendar.disconnect();
+    return calendarStatus();
+  },
+  "calendar:events": (from: string, to: string) => calendar.listEvents(new Date(from), new Date(to)),
+  "calendar:deleteEvent": (id: string) => calendar.deleteEvent(String(id)),
+  "calendar:open": (url: string) => {
+    if (/^https:\/\/(www\.|calendar\.)?google\.com\//.test(String(url))) void shell.openExternal(url);
+  },
   "update:check": async () => (lastUpdate = await checkForUpdate(app.getVersion(), updateSource())),
   "update:install": async () => {
     if (!lastUpdate?.available) throw new Error("Check for updates first.");
@@ -478,6 +547,8 @@ if (!app.requestSingleInstanceLock()) {
     void memory.backfillEmbeddings();
     setTimeout(() => void tidyIfDue(), 60_000);
     setTimeout(backupIfDue, 30_000);
+    setTimeout(showReminders, 5_000);
+    setInterval(showReminders, 20_000);
     setInterval(() => {
       void tidyIfDue();
       backupIfDue();

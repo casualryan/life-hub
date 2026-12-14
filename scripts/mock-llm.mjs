@@ -39,6 +39,7 @@ export function fakeChat(body) {
     }
     if (data.proposed) return reply(`Here's my plan (${data.steps} steps). It's waiting for your approval; nothing has changed yet.`);
     if (data.saved && data.category === "character") return reply("Saved Frank's sheet and recorded the chapter 7 level-up. He went from **level 1 to 3**, gaining +2 Intelligence and +2 Wisdom.");
+    if (data.task) return reply(/Google Calendar is connected/.test(body.instructions ?? "") ? "Booked the dentist for Tuesday at 3:00 PM and set a reminder at 1:00 PM to get lunch." : "Google Calendar isn't connected, so I couldn't book it, but I set a reminder at 1:00 PM on Tuesday to get lunch.");
     if (data.added) return reply(`Added that to "${data.title}".`);
     if (data.saved) return reply(`Got it. I filed that under "${data.category}".`);
     if (data.results) {
@@ -58,6 +59,15 @@ export function fakeChat(body) {
     return reply("", [
       ...call("propose_merge", { keep_id: ideas[0], merge_ids: ideas.slice(1), reason: "These look like the same idea." }),
       ...call("propose_link", { id: ideas[0], other_id: ideas[0], reason: "nonsense the app must ignore" }),
+    ]);
+  }
+  if (/dentist/i.test(text)) {
+    const d = new Date();
+    d.setDate(d.getDate() + ((2 - d.getDay() + 7) % 7 || 7)); // the next Tuesday
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return reply("", [
+      ...(/Google Calendar is connected/.test(instructions) ? call("create_event", { title: "Dentist", start: `${day}T15:00` }) : []),
+      ...call("add_task", { title: "Get lunch before the dentist", remind_at: `${day}T13:00` }),
     ]);
   }
   if (/remind/i.test(text) && /\bat \d+\b/.test(text)) {
@@ -112,7 +122,9 @@ export function fakeResponses(body, res) {
   if (last.type === "function_call_output") {
     const callAt = items.findIndex((i) => i.type === "function_call" && i.call_id === last.call_id);
     if (callAt < 0) return fail(`No tool call found for function call output with call_id ${last.call_id}.`);
-    if (items[callAt].id && items[callAt - 1]?.type !== "reasoning") return fail(`Item '${items[callAt].id}' of type 'function_call' was provided without its required 'reasoning' item.`);
+    let before = callAt - 1;
+    while (items[before]?.type === "function_call") before--; // several calls can follow one reasoning item
+    if (items[callAt].id && items[before]?.type !== "reasoning") return fail(`Item '${items[callAt].id}' of type 'function_call' was provided without its required 'reasoning' item.`);
     asChat = { role: "tool", content: last.output };
   } else if (last.role === "user") asChat = last;
   else return fail("last input item must be a user message or a function_call_output");
@@ -128,11 +140,70 @@ export function fakeResponses(body, res) {
   return { output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: msg.content }] }] };
 }
 
+/** Stand-in for Google sign-in and the Calendar API. */
+function fakeGoogle(req, res, g) {
+  const url = new URL(req.url, "http://x");
+  const json = (status, body) => { res.statusCode = status; res.setHeader("content-type", "application/json"); res.end(body === undefined ? "" : JSON.stringify(body)); };
+  let raw = "";
+  req.on("data", (c) => (raw += c));
+  req.on("end", () => {
+    if (url.pathname === "/google/auth") {
+      // The consent page: "the user clicks Allow" and Google sends the browser back to the app.
+      const q = url.searchParams;
+      if (q.get("response_type") !== "code" || q.get("code_challenge_method") !== "S256" || q.get("access_type") !== "offline" || !/calendar\.events$/.test(q.get("scope") ?? "") || !/^http:\/\/127\.0\.0\.1:\d+$/.test(q.get("redirect_uri") ?? "")) return json(400, { error: "bad_request" });
+      const code = "code-" + (g.challenges.size + 1);
+      g.challenges.set(code, { challenge: q.get("code_challenge"), redirect: q.get("redirect_uri"), client: q.get("client_id") });
+      res.statusCode = 302;
+      res.setHeader("location", `${q.get("redirect_uri")}/?code=${code}&state=${q.get("state")}`);
+      return res.end();
+    }
+    if (url.pathname === "/google/token") {
+      const f = new URLSearchParams(raw);
+      g.tokenRequests.push(Object.fromEntries(f));
+      if (f.get("client_id") !== "test-client.apps.googleusercontent.com" || f.get("client_secret") !== "test-secret") return json(401, { error: "invalid_client" });
+      const issue = (extra) => { const access_token = "at-" + (g.accessTokens.size + 1); g.accessTokens.add(access_token); return json(200, { access_token, expires_in: 3600, token_type: "Bearer", ...extra }); };
+      if (f.get("grant_type") === "authorization_code") {
+        const c = g.challenges.get(f.get("code"));
+        const hashed = createHash("sha256").update(f.get("code_verifier") ?? "").digest("base64url");
+        if (!c || c.challenge !== hashed || c.redirect !== f.get("redirect_uri")) return json(400, { error: "invalid_grant" });
+        g.challenges.delete(f.get("code"));
+        return issue({ refresh_token: g.refreshToken });
+      }
+      if (f.get("grant_type") === "refresh_token") return f.get("refresh_token") === g.refreshToken ? issue({}) : json(400, { error: "invalid_grant" });
+      return json(400, { error: "unsupported_grant_type" });
+    }
+    const m = /^\/google\/calendar\/v3\/calendars\/primary\/events(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!m) return json(404, { error: { message: "not found" } });
+    if (!g.accessTokens.has((req.headers.authorization ?? "").replace("Bearer ", ""))) return json(401, { error: { message: "Invalid Credentials" } });
+    const id = m[1] && decodeURIComponent(m[1]);
+    const at = g.events.findIndex((e) => e.id === id);
+    const instant = (t) => (t.date ? Date.parse(t.date + "T00:00:00Z") : Date.parse(t.dateTime));
+    if (!id && req.method === "GET") {
+      const [min, max] = [Date.parse(url.searchParams.get("timeMin")), Date.parse(url.searchParams.get("timeMax"))];
+      if (url.searchParams.get("singleEvents") !== "true" || Number.isNaN(min) || Number.isNaN(max)) return json(400, { error: { message: "bad query" } });
+      return json(200, { items: g.events.filter((e) => instant(e.end) > min && instant(e.start) < max).sort((a, b) => instant(a.start) - instant(b.start)) });
+    }
+    if (!id && req.method === "POST") {
+      const body = JSON.parse(raw);
+      if (!body.start || !body.end || !(body.start.date || (body.start.dateTime && body.start.timeZone))) return json(400, { error: { message: "Missing or malformed start/end" } });
+      const event = { id: "ev" + g.nextId++, status: "confirmed", htmlLink: "https://calendar.google.com/event?eid=x", ...body };
+      g.events.push(event);
+      return json(200, event);
+    }
+    if (at < 0) return json(404, { error: { message: "Not Found" } });
+    if (req.method === "GET") return json(200, g.events[at]);
+    if (req.method === "PATCH") return json(200, Object.assign(g.events[at], JSON.parse(raw)));
+    if (req.method === "DELETE") { g.events.splice(at, 1); return json(204); }
+    json(405, { error: { message: "method" } });
+  });
+}
+
 export function startMockLlm(port = 0) {
   const requests = [];
-  const state = { release: null };
+  const state = { release: null, google: { events: [], nextId: 1, challenges: new Map(), accessTokens: new Set(), refreshToken: "rt-1", tokenRequests: [] } };
   const installer = Buffer.from("MZ stand-in installer " + "x".repeat(5000));
   const server = http.createServer((req, res) => {
+    if (req.url.startsWith("/google/")) return fakeGoogle(req, res, state.google);
     // Stand-in for GitHub releases, so the updater can be tested.
     if (req.url === "/repos/casualryan/life-hub/releases/latest") {
       res.setHeader("content-type", "application/json");

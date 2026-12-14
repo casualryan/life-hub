@@ -1,3 +1,4 @@
+import { TodayPanel } from "./Calendar.tsx";
 import { useEffect, useState } from "react";
 import { api, type Briefing, type Item, type SearchHit, type Suggestion } from "./api.ts";
 import { asRow, Cards, Detail } from "./Cards.tsx";
@@ -28,7 +29,7 @@ export function SoonView({ title, lines }: { title: string; lines: string[] }) {
 
 // ---- Home --------------------------------------------------------------------
 
-export function HomeView({ version, onChanged, onOpenItem, onOpenTidy }: Common & { onOpenTidy: () => void }) {
+export function HomeView({ version, onChanged, onOpenItem, onOpenTidy, onOpenCalendar }: Common & { onOpenTidy: () => void; onOpenCalendar: () => void }) {
   const [b, setB] = useState<Briefing | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -46,6 +47,7 @@ export function HomeView({ version, onChanged, onOpenItem, onOpenTidy }: Common 
   return (
     <div className="page">
       <h1 className="hero">{greeting()}</h1>
+      <TodayPanel version={version} onOpenCalendar={onOpenCalendar} />
       {b.total === 0 ? (
         <div className="empty">Nothing stored yet. Tell Petunia an idea, a goal, or anything worth remembering, and this page will start each day with what matters.</div>
       ) : (

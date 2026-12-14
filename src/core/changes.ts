@@ -8,11 +8,19 @@ export type Change =
   | { kind: "edited"; itemId: number; before: { category: string; title: string; content: string; tags: string[] } }
   | { kind: "linked"; a: number; b: number }
   | { kind: "unlinked"; a: number; b: number; label: string }
+  | { kind: "custom"; handler: string; data: any }
   | { kind: "merged"; keepId: number; mergedIds: number[]; noteIds: number[]; linkPairs: [number, number][] };
 
 /** Records changes and reverses them on request. */
 export class Changes {
+  private handlers = new Map<string, (data: any) => Promise<void>>();
+
   constructor(private db: Db, private memory: Memory) {}
+
+  /** Lets other parts of the app (tasks, calendar) supply their own way of undoing a change. */
+  register(handler: string, undo: (data: any) => Promise<void>): void {
+    this.handlers.set(handler, undo);
+  }
 
   record(summary: string, change: Change): number {
     const res = this.db.prepare("INSERT INTO changes(created_at, summary, data) VALUES(?, ?, ?)").run(new Date().toISOString(), summary, JSON.stringify(change));
@@ -47,6 +55,12 @@ export class Changes {
       case "unlinked":
         m.link(c.a, c.b, c.label);
         break;
+      case "custom": {
+        const undo = this.handlers.get(c.handler);
+        if (!undo) throw new Error("That change can't be undone here.");
+        await undo(c.data);
+        break;
+      }
       case "merged":
         await m.deleteNotes(c.noteIds);
         for (const [a, b] of c.linkPairs) m.unlink(a, b);

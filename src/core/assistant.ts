@@ -1,4 +1,5 @@
 import { kvGet, kvSet, type Db } from "./db.ts";
+import { PLANNER_TOOLS, PLANNER_TOOL_NAMES, plannerPrompt, runPlannerTool, type Planner } from "./planner.ts";
 import type { ChatModel, LlmMessage, ToolSpec } from "./llm.ts";
 import type { Memory } from "./memory.ts";
 import type { Changes } from "./changes.ts";
@@ -163,7 +164,7 @@ export const FILE_TOOLS: ToolSpec[] = [
   },
 ];
 
-function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[], files?: FileAccess): string {
+function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[], files?: FileAccess, planner?: Planner): string {
   const projects = memory.listItems({ category: PROJECT_CATEGORY, limit: 50 });
   const cats = memory.categories().map((c) => `${c.category} (${c.count})`).join(", ") || "none yet";
   const d = new Date();
@@ -185,9 +186,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     "- If a request is ambiguous in a way that changes what you would do, call ask_user with the likely answers instead of guessing. Do not ask when a sensible reading is obvious.",
     "- Replies and memory content are displayed as Markdown. Use a table for stats, comparisons and before/after changes, and lists for several parallel points; keep simple things as plain sentences. When recording a change to something with stats, show old and new values side by side and call out what changed.",
     "- Reply briefly and plainly, and say what you saved, added, or connected. The user can undo any change with one click, so act rather than ask when the intent is clear.",
-    files
-      ? "- Calendar and tasks are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead."
-      : "- Calendar, tasks and files are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead.",
+    ...(planner ? [] : ["- Calendar and tasks are not connected here. If asked to schedule or remind, say so, and offer to save it as a memory instead."]),
     "",
     `Existing categories: ${cats}.`,
     `Projects: ${projects.map((p) => `${p.title} (id ${p.id})`).join("; ") || "none yet"}.`,
@@ -204,6 +203,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
       `- The user's folders: ${files.places().map((p) => `${p.name} = ${p.path}`).join("; ")}.`,
     );
   }
+  if (planner) lines.push(...plannerPrompt(planner));
   if (related.length) {
     lines.push("", "Memories that may relate to the user's new message (found automatically; some may be irrelevant):", JSON.stringify(hitsForModel(memory, related)));
   } else {
@@ -238,7 +238,7 @@ function hitsForModel(memory: Memory, hits: SearchHit[]) {
 }
 
 export class Assistant {
-  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess) {}
+  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess, private planner?: Planner) {}
 
   /** Ids of the last message before each fresh conversation began. */
   private chatStarts(): number[] {
@@ -307,7 +307,7 @@ export class Assistant {
     const user = this.store("user", text);
 
     const messages: LlmMessage[] = [
-      { role: "system", content: systemPrompt(this.memory, ui, related, this.files) },
+      { role: "system", content: systemPrompt(this.memory, ui, related, this.files, this.planner) },
       ...prior.map((m): LlmMessage => ({ role: m.role, content: m.content })),
       { role: "user", content: text },
     ];
@@ -315,7 +315,7 @@ export class Assistant {
     const model = this.getModel();
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const out = await model.complete(messages, this.files ? [...TOOLS, ...FILE_TOOLS] : TOOLS);
+      const out = await model.complete(messages, [...TOOLS, ...(this.files ? FILE_TOOLS : []), ...(this.planner ? PLANNER_TOOLS : [])]);
       if (!out.toolCalls.length) {
         const assistant = this.store("assistant", out.content.trim() || "Done.", actions);
         return { user, assistant };
@@ -351,6 +351,7 @@ export class Assistant {
   }
 
   private async runTool(name: string, args: any, entryId: number, actions: Action[], ui?: UiContext): Promise<unknown> {
+    if (this.planner && PLANNER_TOOL_NAMES.has(name)) return runPlannerTool(name, args, this.planner, this.changes, actions);
     switch (name) {
       case "find_files": {
         if (!this.files) throw new Error("File access is not available");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
+import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
@@ -180,12 +181,12 @@ export function App() {
         )}
 
         <main className="main" key={tab}>
-          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} />}
+          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} onOpenCalendar={() => setTab("calendar")} />}
           {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
           {tab === "files" && <FilesView onContext={onFileContext} version={version} />}
-          {tab === "calendar" && <SoonView title="Calendar" lines={["Your Google Calendar and tasks in one view.", "Tell Petunia about an appointment and she will schedule it and any reminders you ask for."]} />}
+          {tab === "calendar" && <CalendarView version={version} onChanged={refresh} />}
           {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
         </main>
 

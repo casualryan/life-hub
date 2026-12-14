@@ -285,3 +285,46 @@ body.capture-body { background: #0e1426; }
 .new-chat { font-size: 12.5px; padding: 6px 11px; }
 .chat-divider { align-self: stretch; display: flex; align-items: center; gap: 12px; margin: 6px 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
 .chat-divider::before, .chat-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+/* Calendar */
+.page.calendar { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
+.cal-head { display: flex; align-items: center; gap: 8px; }
+.cal-head h1 { margin: 0; font-family: var(--display); font-size: 28px; }
+.cal-head .spacer { flex: 1; }
+.cal-range { margin: 4px 0 14px; font-size: 13px; color: var(--dim); }
+.link { color: var(--accent); padding: 0; font-size: inherit; }
+.link:hover { text-decoration: underline; }
+.connect-card { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 18px; margin-bottom: 14px; background: var(--card); border: 1px solid var(--accent-line); border-radius: var(--radius); }
+.connect-card.open { display: block; }
+.connect-title { font-family: var(--display); font-weight: 600; font-size: 16px; margin-bottom: 3px; }
+.connect-card .hint { margin: 6px 0; }
+.steps { margin: 8px 0 14px; padding-left: 1.3em; display: grid; gap: 7px; font-size: 14px; line-height: 1.5; color: var(--soft); }
+.steps b { color: var(--text); font-weight: 600; }
+.agenda-day { padding: 4px 0 10px; }
+.agenda-day h2 { margin: 14px 0 8px; }
+.agenda-day.today h2 { color: var(--accent); }
+.agenda-empty { font-size: 13.5px; color: var(--dim); padding: 4px 2px; }
+.agenda-item { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 6px; }
+.agenda-item.event { border-left: 3px solid var(--accent); }
+.agenda-row { display: flex; align-items: baseline; gap: 14px; width: 100%; padding: 10px 14px; text-align: left; font-size: 14.5px; }
+.agenda-time { flex: none; width: 78px; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.agenda-title { min-width: 0; overflow-wrap: anywhere; }
+.agenda-where { margin-left: auto; font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.agenda-detail { padding: 0 14px 12px 106px; font-size: 13.5px; color: var(--soft); }
+.agenda-desc { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.agenda-detail .row { margin-top: 10px; }
+.cal-tasks { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 8px; }
+.cal-tasks h2 { margin: 0 0 4px; }
+.task-add { font-size: 14px; color: var(--text); }
+.task { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; background: var(--well); border-radius: 10px; }
+.task input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.task-main { flex: 1; min-width: 0; }
+.task-title { font-size: 14.5px; overflow-wrap: anywhere; }
+.task.done .task-title { text-decoration: line-through; color: var(--dim); }
+.task-notes { font-size: 13px; color: var(--soft); margin-top: 2px; white-space: pre-wrap; }
+.task-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; font-size: 12px; color: var(--dim); }
+.task-meta .overdue { color: var(--danger); }
+.task-x { padding: 0 6px; font-size: 17px; line-height: 1; color: var(--dim); }
+.today-panel h2 { margin-top: 18px; }
+.today-card { display: block; width: 100%; margin-top: 10px; padding: 6px 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); text-align: left; }
+.today-card:hover { border-color: var(--accent-line); }
