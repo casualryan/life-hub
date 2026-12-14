@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
+import { activateApp, activateScript, listOpenApps, parseWindowList } from "../src/core/apps.ts";
+import { transcribe } from "../src/core/llm.ts";
 import { FilePlans } from "../src/core/fileops.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../src/core/files.ts";
 import { tmpdir } from "node:os";
@@ -667,6 +669,62 @@ describe("updates", () => {
     const bare = await fakeGitHub(() => ({ tag_name: "v0.1.10", assets: [] }));
     try { expect(await checkForUpdate("0.1.9", bare.source)).toMatchObject({ available: false, asset: null }); } finally { bare.server.close(); }
     await expect(checkForUpdate("0.1.9", { api: "http://127.0.0.1:9", repo: "o/r", downloadHosts: [] })).rejects.toThrow("Couldn't reach GitHub");
+  });
+});
+
+describe("apps strip", () => {
+  it("reads the window list in every shape PowerShell produces", () => {
+    const one = JSON.stringify({ pid: 12, name: "notepad", title: "a.txt - Notepad", path: "C:\\Windows\\notepad.exe" });
+    expect(parseWindowList(one)).toEqual([{ pid: 12, name: "notepad", title: "a.txt - Notepad", path: "C:\\Windows\\notepad.exe" }]);
+    const many = JSON.stringify([
+      { pid: 30, name: "chrome", title: "Inbox", path: null },
+      { pid: 12, name: "Code", title: "life-hub", path: "" },
+      { pid: 99, name: "Life Hub", title: "Life Hub", path: null },
+      { pid: 5, name: "TextInputHost", title: "Windows Input Experience" },
+      { pid: 6, name: "ghost", title: "" },
+      { pid: "x", name: "bad", title: "bad" },
+    ]);
+    expect(parseWindowList(many, [99]).map((a) => [a.pid, a.name, a.path])).toEqual([[30, "chrome", null], [12, "Code", null]]);
+    expect(parseWindowList("")).toEqual([]);
+    expect(parseWindowList("not json")).toEqual([]);
+  });
+
+  it("asks Windows for the list and to switch, and never builds a command from anything but a number", async () => {
+    const scripts: string[] = [];
+    const run = async (s: string) => { scripts.push(s); return JSON.stringify([{ pid: 3, name: "calc", title: "Calculator", path: null }]); };
+    expect(await listOpenApps([], run)).toHaveLength(1);
+    await activateApp(3, run);
+    expect(scripts[0]).toContain("Get-Process");
+    expect(scripts[1]).toContain("Get-Process -Id 3 ");
+    expect(() => activateScript("3; Remove-Item C:" as any)).toThrow();
+    expect(() => activateScript(-1)).toThrow();
+    await expect(activateApp(3, async () => { throw new Error("gone"); })).rejects.toThrow("no longer open");
+  });
+});
+
+describe("dictation", () => {
+  it("uploads the recording and returns the words", async () => {
+    let seen: any = null;
+    const server = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on("data", (c) => parts.push(c));
+      req.on("end", () => {
+        seen = { url: req.url, auth: req.headers.authorization, type: req.headers["content-type"], body: Buffer.concat(parts).toString("latin1") };
+        if (seen.body.includes("broken-model")) { res.statusCode = 404; return res.end(JSON.stringify({ error: { message: "The model does not exist" } })); }
+        res.end(JSON.stringify({ text: "  buy oat milk  " }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const cfg = { baseUrl: `http://127.0.0.1:${(server.address() as any).port}/v1/`, apiKey: "k", model: "stt" };
+    try {
+      expect(await transcribe(cfg, new Uint8Array(2000).fill(7), "audio/webm;codecs=opus")).toBe("buy oat milk");
+      expect(seen).toMatchObject({ url: "/v1/audio/transcriptions", auth: "Bearer k" });
+      expect(seen.type).toContain("multipart/form-data");
+      expect(seen.body).toContain('filename="dictation.webm"');
+      expect(seen.body).toMatch(/name="model"\r\n\r\nstt/);
+      await expect(transcribe({ ...cfg, model: "broken-model" }, new Uint8Array(2000), "audio/webm")).rejects.toThrow("The model does not exist");
+      await expect(transcribe(cfg, new Uint8Array(10), "audio/webm")).rejects.toThrow("too short");
+    } finally { server.close(); }
   });
 });
 

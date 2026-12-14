@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Action, type ChatMessage, type FilePlan, type UiContext } from "./api.ts";
 import { friendly } from "./util.ts";
+import { addWords, MicButton } from "./Dictation.tsx";
 import { Rich } from "./Rich.tsx";
 
 interface Props {
@@ -122,7 +123,10 @@ export function Chat(props: Props) {
           }}
           autoFocus
         />
-        <button className="primary" onClick={() => send()} disabled={!text.trim() || !!pending}>Send</button>
+        <div className="composer-row">
+          <MicButton onText={(t) => setText((cur) => addWords(cur, t))} onError={setError} />
+          <button className="primary" onClick={() => send()} disabled={!text.trim() || !!pending}>Send</button>
+        </div>
       </div>
     </aside>
   );

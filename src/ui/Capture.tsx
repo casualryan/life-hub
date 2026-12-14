@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type ChatMessage } from "./api.ts";
+import { addWords, MicButton } from "./Dictation.tsx";
 import { Rich } from "./Rich.tsx";
 import { friendly } from "./util.ts";
 
@@ -55,6 +56,7 @@ export function Capture() {
         <span className="avatar small">P</span>
         <span>Tell Petunia</span>
         <span className="spacer" />
+        <MicButton onText={(t) => setText((cur) => addWords(cur, t))} onError={setError} />
         <button className="ghost" onClick={() => api.captureOpenHub()}>Open Life Hub</button>
         <button className="ghost" aria-label="Close" onClick={() => api.captureHide()}>Esc</button>
       </div>

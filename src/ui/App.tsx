@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
+import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
 import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
@@ -190,6 +191,8 @@ export function App() {
 
         {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}
       </div>
+
+      <AppsStrip />
 
       {showSettings && settings && (
         <SettingsDialog settings={settings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />

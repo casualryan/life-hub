@@ -139,6 +139,22 @@ export function startMockLlm(port = 0) {
       return res.end(JSON.stringify(state.release ?? { tag_name: "v9.9.9", assets: [{ name: "Life.Hub.Setup.9.9.9.exe", browser_download_url: `http://${req.headers.host}/download/setup.exe`, size: installer.length, digest: "sha256:" + createHash("sha256").update(installer).digest("hex") }] }));
     }
     if (req.url === "/download/setup.exe") return res.end(installer);
+    if (req.url === "/v1/audio/transcriptions") {
+      // Speech-to-text stand-in: checks the upload looks right, then "hears" a fixed sentence.
+      const parts = [];
+      req.on("data", (c) => parts.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(parts).toString("latin1");
+        requests.push({ url: req.url, auth: req.headers.authorization, body: { bytes: body.length } });
+        res.setHeader("content-type", "application/json");
+        if (!/multipart\/form-data/.test(req.headers["content-type"] ?? "") || !/name="file"; filename="dictation\.\w+"/.test(body) || !/name="model"/.test(body)) {
+          res.statusCode = 400;
+          return res.end(JSON.stringify({ error: { message: "expected a multipart upload with file and model" } }));
+        }
+        res.end(JSON.stringify({ text: "remind me to water the ferns" }));
+      });
+      return;
+    }
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {

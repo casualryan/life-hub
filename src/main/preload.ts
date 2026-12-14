@@ -8,6 +8,7 @@ const CHANNELS = [
   "files:places", "files:list", "files:search", "files:preview", "files:open", "files:reveal", "files:pin",
   "plan:get", "plan:approve", "plan:cancel", "plan:undo",
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
+  "dictation:transcribe", "apps:list", "apps:activate",
   "update:check", "update:install",
   "settings:get", "settings:set", "settings:test",
   "window:minimize", "window:toggleFullscreen", "window:close",

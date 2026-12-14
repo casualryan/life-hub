@@ -1,3 +1,4 @@
+import { session } from "electron";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
@@ -7,7 +8,8 @@ import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
-import { OpenAICompatibleEmbedder, OpenAIResponsesModel } from "../core/llm.ts";
+import { OpenAICompatibleEmbedder, OpenAIResponsesModel, transcribe } from "../core/llm.ts";
+import { activateApp, listOpenApps, parseWindowList } from "../core/apps.ts";
 import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
@@ -21,6 +23,7 @@ import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type Ui
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-6-luna";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
+const DEFAULT_DICTATION_MODEL = "gpt-4o-mini-transcribe";
 const DEFAULT_TOGGLE_HOTKEY = "Ctrl+Alt+Space";
 const DEFAULT_CAPTURE_HOTKEY = "Ctrl+Alt+N";
 let hotkeyProblem: string | null = null;
@@ -57,6 +60,7 @@ function config() {
     baseUrl: kvGet(db, "baseUrl") || DEFAULT_BASE_URL,
     model: kvGet(db, "model") || DEFAULT_MODEL,
     embeddingModel: kvGet(db, "embeddingModel") ?? DEFAULT_EMBEDDING_MODEL,
+    dictationModel: kvGet(db, "dictationModel") ?? DEFAULT_DICTATION_MODEL,
     apiKey: readApiKey(),
   };
 }
@@ -65,6 +69,7 @@ function getSettings(): Settings {
   const c = config();
   return {
     baseUrl: c.baseUrl, model: c.model, embeddingModel: c.embeddingModel, hasApiKey: !!c.apiKey,
+    dictationModel: c.dictationModel,
     version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
@@ -252,6 +257,7 @@ const handlers: Record<string, Handler> = {
   "settings:set": (s: Partial<Settings> & { apiKey?: string }) => {
     if (typeof s.baseUrl === "string") kvSet(db, "baseUrl", s.baseUrl.trim());
     if (typeof s.model === "string") kvSet(db, "model", s.model.trim());
+    if (typeof s.dictationModel === "string") kvSet(db, "dictationModel", s.dictationModel.trim());
     if (typeof s.embeddingModel === "string") kvSet(db, "embeddingModel", s.embeddingModel.trim());
     if (typeof s.apiKey === "string" && s.apiKey.trim()) writeApiKey(s.apiKey.trim());
     if (typeof s.toggleHotkey === "string") kvSet(db, "toggleHotkey", s.toggleHotkey.trim());
@@ -267,6 +273,26 @@ const handlers: Record<string, Handler> = {
   "settings:test": async () => {
     const out = await getModel().complete([{ role: "user", content: "Reply with the single word: ready" }], []);
     return out.content.trim().slice(0, 200);
+  },
+  "dictation:transcribe": (audio: Uint8Array, mimeType: string) => {
+    const c = config();
+    if (!c.apiKey) throw new Error("NOT_CONFIGURED");
+    if (!c.dictationModel) throw new Error("Dictation is turned off. Add a dictation model in Settings → Open API settings.");
+    return transcribe({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.dictationModel }, new Uint8Array(audio), String(mimeType));
+  },
+  "apps:list": async () => {
+    const fake = process.env.LIFEHUB_FAKE_APPS; // the automated test's stand-in for Windows
+    if (!fake && process.platform !== "win32") return [];
+    const apps = fake ? parseWindowList(fake, [process.pid]) : await listOpenApps([process.pid]);
+    return Promise.all(apps.map(async (a) => ({ ...a, icon: await iconFor(a.path) })));
+  },
+  "apps:activate": async (pid: number) => {
+    if (process.env.LIFEHUB_FAKE_APPS) {
+      if (Number(pid) === 4242) throw new Error("That program's window is no longer open.");
+      return;
+    }
+    if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
+    await activateApp(Number(pid));
   },
   "update:check": async () => (lastUpdate = await checkForUpdate(app.getVersion(), updateSource())),
   "update:install": async () => {
@@ -297,6 +323,19 @@ for (const [channel, fn] of Object.entries(handlers)) {
 }
 
 // ---- window -----------------------------------------------------------------
+
+const icons = new Map<string, string | null>();
+async function iconFor(path: string | null): Promise<string | null> {
+  if (!path) return null;
+  if (!icons.has(path)) {
+    try {
+      icons.set(path, (await app.getFileIcon(path, { size: "small" })).toDataURL());
+    } catch {
+      icons.set(path, null);
+    }
+  }
+  return icons.get(path) ?? null;
+}
 
 let lastUpdate: UpdateInfo | null = null;
 function updateSource(): UpdateSource {
@@ -428,6 +467,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on("will-quit", () => globalShortcut.unregisterAll());
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    // The app's own pages may use the microphone (for dictation) and nothing else.
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === "media" && wc.getURL().startsWith("file:")));
+    session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && !!wc?.getURL().startsWith("file:"));
     createWindow();
     createTray();
     registerHotkeys();

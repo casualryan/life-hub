@@ -99,3 +99,29 @@ export class OpenAICompatibleEmbedder implements Embedder {
     return rows.map((r: any) => Float32Array.from(r.embedding));
   }
 }
+
+/** Turns a short voice recording into text with the provider's speech-to-text model. */
+export async function transcribe(cfg: ApiConfig, audio: Uint8Array, mimeType: string): Promise<string> {
+  if (audio.byteLength < 800) throw new Error("That recording was too short to hear anything.");
+  if (audio.byteLength > 24 * 1024 * 1024) throw new Error("That recording is too long. Keep dictation under a few minutes.");
+  const form = new FormData();
+  const ext = /mp4|m4a/.test(mimeType) ? "mp4" : /ogg/.test(mimeType) ? "ogg" : /wav/.test(mimeType) ? "wav" : "webm";
+  form.append("file", new Blob([audio as unknown as BlobPart], { type: mimeType.split(";")[0] || "audio/webm" }), `dictation.${ext}`);
+  form.append("model", cfg.model);
+  const res = await fetch(cfg.baseUrl.replace(/\/+$/, "") + "/audio/transcriptions", { method: "POST", headers: { authorization: `Bearer ${cfg.apiKey}` }, body: form });
+  const text = await res.text();
+  if (!res.ok) {
+    let detail = text.slice(0, 300);
+    try {
+      detail = JSON.parse(text)?.error?.message ?? detail;
+    } catch {}
+    throw new Error(`The dictation service answered with an error (${res.status}): ${detail}`);
+  }
+  let out: unknown;
+  try {
+    out = JSON.parse(text)?.text;
+  } catch {
+    out = text;
+  }
+  return String(out ?? "").trim();
+}

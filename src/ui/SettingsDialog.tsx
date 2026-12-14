@@ -7,6 +7,7 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
   const [model, setModel] = useState(settings.model);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel);
+  const [dictationModel, setDictationModel] = useState(settings.dictationModel);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
   const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
   const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
@@ -73,7 +74,7 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     setBusy(true);
     setStatus(null);
     try {
-      const s = await api.setSettings({ apiKey, model, baseUrl, embeddingModel });
+      const s = await api.setSettings({ apiKey, model, baseUrl, embeddingModel, dictationModel });
       onSaved(s);
       setApiKey("");
       if (thenTest) {
@@ -109,6 +110,9 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
             </label>
             <label>Embedding model (for meaning-based search; leave blank to search by keywords only)
               <input value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)} />
+            </label>
+            <label>Dictation model (turns your voice into text; leave blank to turn the microphone button off)
+              <input value={dictationModel} onChange={(e) => setDictationModel(e.target.value)} />
             </label>
           </div>
           {status && <div className={status.ok ? "note ok" : "error"} role="status">{status.text}</div>}

@@ -19,8 +19,13 @@ mkdirSync(join(filesHome, "Stories", "Fox novel"), { recursive: true });
 writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up from 1 to 3 after the fight at the quarry.");
 writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
 writeFileSync(join(filesHome, "taxes-2026.pdf"), "%PDF");
+const FAKE_APPS = JSON.stringify([
+  { pid: 1001, name: "chrome", title: "Inbox - Google Chrome", path: null },
+  { pid: 4242, name: "notepad", title: "notes.txt - Notepad", path: null },
+  { pid: 7, name: "TextInputHost", title: "Windows Input Experience", path: null },
+]);
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -212,6 +217,25 @@ await page.getByPlaceholder(/Search everything/).fill("planet");
 await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
 
 // Restart: everything persisted, the key included.
+// Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
+await box.fill("Note:");
+await page.getByRole("button", { name: "Dictate" }).click();
+await page.getByRole("button", { name: "Stop dictation" }).waitFor();
+await page.waitForTimeout(1200);
+await page.getByRole("button", { name: "Stop dictation" }).click();
+await page.waitForFunction(() => document.querySelector(".composer textarea").value === "Note: remind me to water the ferns");
+assert.ok(mock.requests.some((r) => r.url === "/v1/audio/transcriptions" && r.auth === "Bearer test-key" && r.body.bytes > 800));
+await box.fill("");
+
+// Apps strip: shows what is open (minus Windows' own background windows) and switches on click.
+const strip = page.getByRole("navigation", { name: "Open programs" });
+await strip.getByRole("button", { name: "Inbox - Google Chrome" }).click();
+assert.equal(await strip.getByRole("button").count(), 2);
+assert.equal(await strip.getByRole("alert").count(), 0);
+await strip.getByRole("button", { name: "notes.txt - Notepad" }).click();
+await strip.getByRole("alert").filter({ hasText: "no longer open" }).waitFor();
+await shot("16-strip.png");
+
 // Overlay: shortcuts are saved, quick capture reaches Petunia and the main window updates by itself.
 await page.getByRole("button", { name: "Settings" }).click();
 assert.equal(await page.getByLabel("Show or hide Life Hub").inputValue(), "Ctrl+Alt+Space");

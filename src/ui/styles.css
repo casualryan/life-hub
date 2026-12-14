@@ -261,3 +261,21 @@ body.capture-body { background: #0e1426; }
 .setting-line .hint { margin: 2px 0 0; }
 .setting-line button { flex: none; }
 .update-offer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; padding: 11px 14px; background: var(--well); border: 1px solid var(--accent-line); border-radius: 12px; }
+
+/* Dictation */
+.composer-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.mic { display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--soft); font-size: 12.5px; }
+.mic:hover { color: var(--text); border-color: var(--accent-line); }
+.mic.listening { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.mic.working { opacity: 0.7; }
+.capture-head .mic { padding: 5px 8px; font-family: var(--body, inherit); font-weight: 400; }
+
+/* Apps strip */
+.apps-strip { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: rgba(8, 12, 26, 0.55); backdrop-filter: blur(26px); border-top: 1px solid var(--line); }
+.strip-label { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.strip-items { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.strip-app { flex: none; display: inline-flex; align-items: center; gap: 8px; max-width: 220px; padding: 6px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--well); font-size: 13px; color: var(--soft); }
+.strip-app:hover { color: var(--text); border-color: var(--accent-line); }
+.strip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-dot { width: 16px; height: 16px; border-radius: 4px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 700; display: grid; place-items: center; }
+.strip-error { font-size: 12.5px; color: var(--danger); white-space: nowrap; }

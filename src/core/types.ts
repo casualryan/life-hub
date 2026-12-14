@@ -122,6 +122,8 @@ export interface Settings {
   model: string;
   embeddingModel: string;
   hasApiKey: boolean;
+  /** Speech-to-text model used for dictation. Empty = dictation off. */
+  dictationModel: string;
   /** The installed version of the app. */
   version: string;
   /** Open Life Hub when Windows starts. */

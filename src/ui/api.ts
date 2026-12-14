@@ -2,6 +2,8 @@ import type { FileEntry, Listing, Preview } from "../core/files.ts";
 import type { FilePlan } from "../core/fileops.ts";
 import type { UpdateInfo } from "../core/update.ts";
 export type { UpdateInfo };
+import type { OpenApp } from "../core/apps.ts";
+export type OpenAppInfo = OpenApp & { icon: string | null };
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -58,6 +60,9 @@ export const api = {
   briefingNote: () => call<string>("briefing:note"),
   update: (id: number, patch: Partial<Pick<Item, "category" | "title" | "content" | "tags">>) => call<Item>("memory:update", id, patch),
   archive: (id: number) => call<Item>("memory:archive", id, true),
+  transcribe: (audio: Uint8Array, mimeType: string) => call<string>("dictation:transcribe", audio, mimeType),
+  appsList: () => call<OpenAppInfo[]>("apps:list"),
+  appsActivate: (pid: number) => call<void>("apps:activate", pid),
   updateCheck: () => call<UpdateInfo>("update:check"),
   updateInstall: () => call<{ installer: string; started: boolean }>("update:install"),
   getSettings: () => call<Settings>("settings:get"),
