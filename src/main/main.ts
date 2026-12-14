@@ -8,6 +8,7 @@ import { OpenAICompatibleEmbedder, OpenAICompatibleModel } from "../core/llm.ts"
 import type { Settings, UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
+const DEFAULT_MODEL = "gpt-6-luna";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 
 // LIFEHUB_DATA_DIR lets tests (and the curious) run against a throwaway database.
@@ -40,7 +41,7 @@ function writeApiKey(key: string): void {
 function config() {
   return {
     baseUrl: kvGet(db, "baseUrl") || DEFAULT_BASE_URL,
-    model: kvGet(db, "model") || "",
+    model: kvGet(db, "model") || DEFAULT_MODEL,
     embeddingModel: kvGet(db, "embeddingModel") ?? DEFAULT_EMBEDDING_MODEL,
     apiKey: readApiKey(),
   };

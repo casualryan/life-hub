@@ -6,7 +6,7 @@ A full-screen personal command center for Windows with an AI assistant that keep
 
 1. Open the [Releases page](https://github.com/casualryan/life-hub/releases) and download the newest `Life Hub Setup ….exe`.
 2. Run it. Windows may show "Windows protected your PC" because the installer is not code-signed; choose **More info → Run anyway**.
-3. On first launch, Settings opens. Paste your API key, type the exact model ID from your provider's dashboard, and press **Save and test connection**.
+3. On first launch, Settings opens. Paste your API key, check the model name (it defaults to `gpt-6-luna`), and press **Save and test connection**.
 
 Installing a newer release over an older one keeps all your data.
 
