@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // A tiny stand-in for the real model service, used for automated tests and
 // offline development. It speaks the same wire format (the Responses API with
 // tools, and embeddings) and follows simple rules instead of thinking.
@@ -129,7 +130,15 @@ export function fakeResponses(body, res) {
 
 export function startMockLlm(port = 0) {
   const requests = [];
+  const state = { release: null };
+  const installer = Buffer.from("MZ stand-in installer " + "x".repeat(5000));
   const server = http.createServer((req, res) => {
+    // Stand-in for GitHub releases, so the updater can be tested.
+    if (req.url === "/repos/casualryan/life-hub/releases/latest") {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify(state.release ?? { tag_name: "v9.9.9", assets: [{ name: "Life.Hub.Setup.9.9.9.exe", browser_download_url: `http://${req.headers.host}/download/setup.exe`, size: installer.length, digest: "sha256:" + createHash("sha256").update(installer).digest("hex") }] }));
+    }
+    if (req.url === "/download/setup.exe") return res.end(installer);
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
@@ -145,7 +154,7 @@ export function startMockLlm(port = 0) {
       res.end(JSON.stringify({ error: { message: "not found" } }));
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, url: `http://127.0.0.1:${server.address().port}/v1` })));
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, state, url: `http://127.0.0.1:${server.address().port}/v1` })));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

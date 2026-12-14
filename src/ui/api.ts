@@ -1,5 +1,7 @@
 import type { FileEntry, Listing, Preview } from "../core/files.ts";
 import type { FilePlan } from "../core/fileops.ts";
+import type { UpdateInfo } from "../core/update.ts";
+export type { UpdateInfo };
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -7,7 +9,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown", listener: () => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -56,6 +58,8 @@ export const api = {
   briefingNote: () => call<string>("briefing:note"),
   update: (id: number, patch: Partial<Pick<Item, "category" | "title" | "content" | "tags">>) => call<Item>("memory:update", id, patch),
   archive: (id: number) => call<Item>("memory:archive", id, true),
+  updateCheck: () => call<UpdateInfo>("update:check"),
+  updateInstall: () => call<{ installer: string; started: boolean }>("update:install"),
   getSettings: () => call<Settings>("settings:get"),
   setSettings: (s: Partial<Settings> & { apiKey?: string }) => call<Settings>("settings:set", s),
   testConnection: () => call<string>("settings:test"),

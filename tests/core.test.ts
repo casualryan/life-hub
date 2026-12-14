@@ -7,6 +7,9 @@ import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../src/core/backup.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
 import { FilePlans } from "../src/core/fileops.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../src/core/files.ts";
 import { tmpdir } from "node:os";
@@ -597,6 +600,73 @@ describe("file plans", () => {
     const m = new Memory(db);
     const model: ChatModel = { complete: async (msgs, tools) => { expect(tools.map((t) => t.name)).not.toContain("find_files"); expect(msgs[0].content).toContain("files are not connected"); return { content: "ok", toolCalls: [] }; } };
     await new Assistant(db, m, new Changes(db, m), () => model).handle("hi");
+  });
+});
+
+describe("updates", () => {
+  const installer = Buffer.from("installer bytes ".repeat(500));
+  const sha = createHash("sha256").update(installer).digest("hex");
+  async function fakeGitHub(release: (host: string) => unknown, status = 200, body: Buffer = installer) {
+    const server = createServer((req, res) => {
+      if (req.url === "/repos/o/r/releases/latest") { res.statusCode = status; return res.end(JSON.stringify(release(req.headers.host!))); }
+      res.end(body);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const host = `127.0.0.1:${(server.address() as any).port}`;
+    return { server, source: { api: `http://${host}`, repo: "o/r", downloadHosts: [host] } };
+  }
+  const release = (digest: string | null = "sha256:" + sha, name = "Life.Hub.Setup.0.1.10.exe") => (host: string) => ({ tag_name: "v0.1.10", assets: [{ name: "notes.txt", browser_download_url: "x", size: 1 }, { name, browser_download_url: `http://${host}/dl`, size: installer.length, digest }] });
+
+  it("orders versions by number, not by spelling", () => {
+    expect(compareVersions("0.1.10", "0.1.9")).toBe(1);
+    expect(compareVersions("v0.1.9", "0.1.9")).toBe(0);
+    expect(compareVersions("0.1.9", "0.2")).toBe(-1);
+  });
+
+  it("offers a newer version, downloads it and verifies it", async () => {
+    const gh = await fakeGitHub(release());
+    try {
+      const info = await checkForUpdate("0.1.9", gh.source);
+      expect(info).toMatchObject({ current: "0.1.9", latest: "0.1.10", available: true, asset: { name: "Life.Hub.Setup.0.1.10.exe", sha256: sha } });
+      const seen: number[] = [];
+      const path = await downloadUpdate(info, mkdtempSync(join(tmpdir(), "lh-up-")), gh.source, (f) => seen.push(f));
+      expect(readFileSync(path).equals(installer)).toBe(true);
+      expect(seen.at(-1)).toBe(1);
+      expect((await checkForUpdate("0.1.10", gh.source)).available).toBe(false);
+      expect((await checkForUpdate("0.2.0", gh.source)).available).toBe(false);
+    } finally { gh.server.close(); }
+  });
+
+  it("throws away a download that does not match what was published", async () => {
+    const gh = await fakeGitHub(release("sha256:" + "0".repeat(64)));
+    const dir = mkdtempSync(join(tmpdir(), "lh-up-"));
+    try {
+      const info = await checkForUpdate("0.1.9", gh.source);
+      await expect(downloadUpdate(info, dir, gh.source)).rejects.toThrow("did not match");
+      expect(readdirSync(dir)).toEqual([]);
+    } finally { gh.server.close(); }
+    const short = await fakeGitHub(release(null), 200, installer.subarray(0, 100));
+    try {
+      await expect(downloadUpdate(await checkForUpdate("0.1.9", short.source), dir, short.source)).rejects.toThrow("incomplete");
+      expect(readdirSync(dir)).toEqual([]);
+    } finally { short.server.close(); }
+  });
+
+  it("refuses to download from anywhere but the release host", async () => {
+    const gh = await fakeGitHub(() => ({ tag_name: "v0.1.10", assets: [{ name: "Setup.exe", browser_download_url: "https://evil.example/Setup.exe", size: 10 }] }));
+    try {
+      const info = await checkForUpdate("0.1.9", gh.source);
+      await expect(downloadUpdate(info, mkdtempSync(join(tmpdir(), "lh-up-")), gh.source)).rejects.toThrow("not on GitHub");
+      await expect(downloadUpdate({ ...info, asset: { ...info.asset!, url: `http://${gh.source.downloadHosts[0]}/dl` } }, tmpdir(), { ...gh.source, downloadHosts: ["github.com"] })).rejects.toThrow("not on GitHub");
+    } finally { gh.server.close(); }
+  });
+
+  it("explains a private or empty repository and an installer-less release", async () => {
+    const none = await fakeGitHub(() => ({ message: "Not Found" }), 404);
+    try { await expect(checkForUpdate("0.1.9", none.source)).rejects.toThrow("private"); } finally { none.server.close(); }
+    const bare = await fakeGitHub(() => ({ tag_name: "v0.1.10", assets: [] }));
+    try { expect(await checkForUpdate("0.1.9", bare.source)).toMatchObject({ available: false, asset: null }); } finally { bare.server.close(); }
+    await expect(checkForUpdate("0.1.9", { api: "http://127.0.0.1:9", repo: "o/r", downloadHosts: [] })).rejects.toThrow("Couldn't reach GitHub");
   });
 });
 

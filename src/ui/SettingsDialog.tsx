@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type BackupStatus, type Settings } from "./api.ts";
+import { api, type BackupStatus, type Settings, type UpdateInfo } from "./api.ts";
 import { friendly } from "./util.ts";
 
 export function SettingsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (s: Settings) => void }) {
@@ -15,6 +15,39 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     const s = await api.setSettings(patch);
     onSaved(s);
     setOverlayNote(s.hotkeyProblem ? { ok: false, text: s.hotkeyProblem } : { ok: true, text: "Saved." });
+  };
+  // The key and model live on their own page so they can't be changed by accident.
+  const [view, setView] = useState<"main" | "api">(settings.hasApiKey ? "main" : "api");
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateNote, setUpdateNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [updateBusy, setUpdateBusy] = useState<"" | "check" | "install">("");
+  const [progress, setProgress] = useState(0);
+  useEffect(() => window.lifehub.on("update:progress", (p: number) => setProgress(p)), []);
+  const checkUpdate = async () => {
+    setUpdateBusy("check");
+    setUpdateNote(null);
+    setUpdate(null);
+    try {
+      const u = await api.updateCheck();
+      setUpdate(u);
+      if (!u.available) setUpdateNote({ ok: true, text: `You have the newest version (${u.current}).` });
+    } catch (e) {
+      setUpdateNote({ ok: false, text: (e as Error).message });
+    }
+    setUpdateBusy("");
+  };
+  const installUpdate = async () => {
+    setUpdateBusy("install");
+    setUpdateNote(null);
+    setProgress(0);
+    try {
+      const r = await api.updateInstall();
+      setUpdateNote({ ok: true, text: r.started ? "Downloaded. Life Hub will close, update and reopen in a moment." : `Downloaded to ${r.installer}.` });
+      if (!r.started) setUpdateBusy("");
+    } catch (e) {
+      setUpdateNote({ ok: false, text: (e as Error).message });
+      setUpdateBusy("");
+    }
   };
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,7 +80,8 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
         const reply = await api.testConnection();
         setStatus({ ok: true, text: `Connected. The model replied: “${reply}”` });
       } else {
-        onClose();
+        setView("main");
+        setStatus(null);
       }
     } catch (e) {
       const msg = (e as Error).message;
@@ -57,68 +91,117 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     }
   };
 
+  if (view === "api") {
+    return (
+      <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div className="dialog" role="dialog" aria-label="Settings">
+          <h2>API settings</h2>
+          <p className="hint">Petunia runs on your AI model with your own API key. The key is stored encrypted on this computer and is only sent to the service address below.</p>
+          <div className="form">
+            <label>API key
+              <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={settings.hasApiKey ? "Saved. Leave blank to keep it." : "Paste your key"} />
+            </label>
+            <label>Model name
+              <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="The exact model ID from your provider's dashboard" />
+            </label>
+            <label>Service address
+              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+            </label>
+            <label>Embedding model (for meaning-based search; leave blank to search by keywords only)
+              <input value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)} />
+            </label>
+          </div>
+          {status && <div className={status.ok ? "note ok" : "error"} role="status">{status.text}</div>}
+          <div className="row">
+            <button className="primary" disabled={busy} onClick={() => save(false)}>Save</button>
+            <button className="ghost" disabled={busy} onClick={() => save(true)}>{busy ? "Working…" : "Save and test connection"}</button>
+          </div>
+          <div className="row end">
+            <button className="ghost" onClick={() => { setView("main"); setStatus(null); }}>Back to settings</button>
+            <div className="spacer" />
+            <button className="ghost" onClick={onClose}>Close</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-label="Settings">
         <h2>Settings</h2>
-        <p className="hint">Petunia runs on your AI model with your own API key. The key is stored encrypted on this computer and is only sent to the service address below.</p>
-        <div className="form">
-          <label>API key
-            <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={settings.hasApiKey ? "Saved. Leave blank to keep it." : "Paste your key"} />
-          </label>
-          <label>Model name
-            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="The exact model ID from your provider's dashboard" />
-          </label>
-          <label>Service address
-            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-          </label>
-          <label>Embedding model (for meaning-based search; leave blank to search by keywords only)
-            <input value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)} />
-          </label>
-        </div>
-        {status && <div className={status.ok ? "note ok" : "error"} role="status">{status.text}</div>}
-        <div className="row">
-          <button className="primary" disabled={busy} onClick={() => save(false)}>Save</button>
-          <button className="ghost" disabled={busy} onClick={() => save(true)}>{busy ? "Working…" : "Save and test connection"}</button>
-        </div>
 
-        <h3>Overlay</h3>
-        <p className="hint">These shortcuts work from anywhere in Windows, even while another program is in front. Closing the window keeps Life Hub running next to the clock; right-click its icon there to quit.</p>
-        <div className="form">
-          <label className="check">
-            <input type="checkbox" checked={startWithWindows} onChange={(e) => { setStartWithWindows(e.target.checked); void saveOverlay({ startWithWindows: e.target.checked }); }} />
-            Open Life Hub when Windows starts
-          </label>
-          <label>Show or hide Life Hub
-            <input value={toggleHotkey} onChange={(e) => setToggleHotkey(e.target.value)} placeholder="Off" />
-          </label>
-          <label>Quick capture (a small box to tell Petunia something without leaving what you're doing)
-            <input value={captureHotkey} onChange={(e) => setCaptureHotkey(e.target.value)} placeholder="Off" />
-          </label>
-        </div>
-        <p className="hint">Write shortcuts like Ctrl+Alt+Space or Ctrl+Shift+L. Leave a box empty to turn that shortcut off.</p>
-        {overlayNote && <div className={overlayNote.ok ? "note ok" : "error"} role="status">{overlayNote.text}</div>}
-        <div className="row">
-          <button className="ghost outlined" onClick={() => saveOverlay({ toggleHotkey, captureHotkey })}>Save shortcuts</button>
-        </div>
-
-        <h3>Backup</h3>
-        <p className="hint">
-          Life Hub copies its whole database here once a day and keeps the last 30 days. Choose a folder inside OneDrive or Google Drive to keep copies off this computer.
-        </p>
-        {backup && (
-          <div className="backup-info">
-            <div className="path">{backup.folder}</div>
-            <div className="date">{backup.latest ? `${backup.count} ${backup.count === 1 ? "backup" : "backups"} · latest ${backup.latest}` : "No backups yet"}</div>
+        <section aria-label="Petunia">
+          <h3>Petunia</h3>
+          <div className="setting-line">
+            <div>
+              <div>{settings.hasApiKey ? `Connected with ${settings.model}` : "Not set up yet"}</div>
+              <div className="hint">The API key, model and service address.</div>
+            </div>
+            <button className="ghost outlined" onClick={() => setView("api")}>Open API settings</button>
           </div>
-        )}
-        {backupNote && <div className={backupNote.ok ? "note ok" : "error"} role="status">{backupNote.text}</div>}
-        <div className="row wrap">
-          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupNow(); return "Backed up."; })}>Back up now</button>
-          <button className="ghost outlined" onClick={() => backupAct(async () => { const r = await api.backupExport(); return `Exported ${r.count} ${r.count === 1 ? "memory" : "memories"} as text files to “${r.folder}”.`; })}>Export as text files</button>
-          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupChoose(); })}>Change folder</button>
-          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupOpen(); })}>Open folder</button>
-        </div>
+        </section>
+
+        <section aria-label="Updates">
+          <h3>Updates</h3>
+          <div className="setting-line">
+            <div>
+              <div>Life Hub {settings.version}</div>
+              <div className="hint">New versions are downloaded from GitHub. Your memories and settings are kept.</div>
+            </div>
+            <button className="ghost outlined" disabled={!!updateBusy} onClick={checkUpdate}>{updateBusy === "check" ? "Checking…" : "Check for updates"}</button>
+          </div>
+          {update?.available && (
+            <div className="update-offer">
+              <span>Version {update.latest} is available.</span>
+              <button className="primary" disabled={!!updateBusy} onClick={installUpdate}>{updateBusy === "install" ? `Downloading… ${progress}%` : "Download and install"}</button>
+            </div>
+          )}
+          {updateNote && <div className={updateNote.ok ? "note ok" : "error"} role="status">{updateNote.text}</div>}
+        </section>
+
+        <section aria-label="Overlay">
+          <h3>Overlay</h3>
+          <p className="hint">These shortcuts work from anywhere in Windows, even while another program is in front. Closing the window keeps Life Hub running next to the clock; right-click its icon there to quit.</p>
+          <div className="form">
+            <label className="check">
+              <input type="checkbox" checked={startWithWindows} onChange={(e) => { setStartWithWindows(e.target.checked); void saveOverlay({ startWithWindows: e.target.checked }); }} />
+              Open Life Hub when Windows starts
+            </label>
+            <label>Show or hide Life Hub
+              <input value={toggleHotkey} onChange={(e) => setToggleHotkey(e.target.value)} placeholder="Off" />
+            </label>
+            <label>Quick capture (a small box to tell Petunia something without leaving what you're doing)
+              <input value={captureHotkey} onChange={(e) => setCaptureHotkey(e.target.value)} placeholder="Off" />
+            </label>
+          </div>
+          <p className="hint">Write shortcuts like Ctrl+Alt+Space or Ctrl+Shift+L. Leave a box empty to turn that shortcut off.</p>
+          {overlayNote && <div className={overlayNote.ok ? "note ok" : "error"} role="status">{overlayNote.text}</div>}
+          <div className="row">
+            <button className="ghost outlined" onClick={() => saveOverlay({ toggleHotkey, captureHotkey })}>Save shortcuts</button>
+          </div>
+        </section>
+
+        <section aria-label="Backup">
+          <h3>Backup</h3>
+          <p className="hint">
+            Life Hub copies its whole database here once a day and keeps the last 30 days. Choose a folder inside OneDrive or Google Drive to keep copies off this computer.
+          </p>
+          {backup && (
+            <div className="backup-info">
+              <div className="path">{backup.folder}</div>
+              <div className="date">{backup.latest ? `${backup.count} ${backup.count === 1 ? "backup" : "backups"} · latest ${backup.latest}` : "No backups yet"}</div>
+            </div>
+          )}
+          {backupNote && <div className={backupNote.ok ? "note ok" : "error"} role="status">{backupNote.text}</div>}
+          <div className="row wrap">
+            <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupNow(); return "Backed up."; })}>Back up now</button>
+            <button className="ghost outlined" onClick={() => backupAct(async () => { const r = await api.backupExport(); return `Exported ${r.count} ${r.count === 1 ? "memory" : "memories"} as text files to “${r.folder}”.`; })}>Export as text files</button>
+            <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupChoose(); })}>Change folder</button>
+            <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupOpen(); })}>Open folder</button>
+          </div>
+        </section>
+
         <div className="row end">
           <div className="spacer" />
           <button className="ghost" onClick={onClose}>Close</button>

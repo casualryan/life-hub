@@ -122,6 +122,8 @@ export interface Settings {
   model: string;
   embeddingModel: string;
   hasApiKey: boolean;
+  /** The installed version of the app. */
+  version: string;
   /** Open Life Hub when Windows starts. */
   startWithWindows: boolean;
   /** Keyboard shortcut that shows or hides Life Hub from anywhere. Empty = off. */

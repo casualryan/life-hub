@@ -8,11 +8,12 @@ const CHANNELS = [
   "files:places", "files:list", "files:search", "files:preview", "files:open", "files:reveal", "files:pin",
   "plan:get", "plan:approve", "plan:cancel", "plan:undo",
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
+  "update:check", "update:install",
   "settings:get", "settings:set", "settings:test",
   "window:minimize", "window:toggleFullscreen", "window:close",
 ];
 
-const EVENTS = ["data:changed", "capture:shown"];
+const EVENTS = ["data:changed", "capture:shown", "update:progress"];
 
 contextBridge.exposeInMainWorld("lifehub", {
   invoke: (channel: string, ...args: unknown[]) => {
@@ -20,9 +21,9 @@ contextBridge.exposeInMainWorld("lifehub", {
     return ipcRenderer.invoke(channel, ...args);
   },
   /** Listen for a notice from the app; returns a function that stops listening. */
-  on: (event: string, listener: () => void) => {
+  on: (event: string, listener: (...args: unknown[]) => void) => {
     if (!EVENTS.includes(event)) throw new Error(`Unknown event ${event}`);
-    const fn = () => listener();
+    const fn = (_e: unknown, ...args: unknown[]) => listener(...args);
     ipcRenderer.on(event, fn);
     return () => ipcRenderer.removeListener(event, fn);
   },

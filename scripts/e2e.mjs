@@ -20,7 +20,7 @@ writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "F
 writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
 writeFileSync(join(filesHome, "taxes-2026.pdf"), "%PDF");
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -36,6 +36,19 @@ await dialog.getByLabel("Model name").fill("stand-in");
 await dialog.getByLabel("Service address").fill(mock.url);
 await dialog.getByRole("button", { name: "Save and test connection" }).click();
 await dialog.getByText("Connected.").waitFor();
+// The key now sits on its own page; the main settings page shows the connection and a button to reach it.
+await dialog.getByRole("button", { name: "Back to settings" }).click();
+await dialog.getByText("Connected with stand-in").waitFor();
+assert.equal(await dialog.getByLabel("API key").count(), 0, "the API key field is not on the main settings page");
+await dialog.getByRole("button", { name: "Open API settings" }).click();
+await dialog.getByLabel("API key").waitFor();
+await dialog.getByRole("button", { name: "Back to settings" }).click();
+// Updates: finds the newer version, downloads it and checks it arrived intact (the test stops before running it).
+await dialog.getByRole("button", { name: "Check for updates" }).click();
+await dialog.getByText("Version 9.9.9 is available.").waitFor();
+await shot("15-settings.png");
+await dialog.getByRole("button", { name: "Download and install" }).click();
+await dialog.getByText(/Downloaded to .*Life-Hub-Setup-9\.9\.9\.exe/).waitFor();
 await dialog.getByRole("button", { name: "Close" }).click();
 
 const tab = (name) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name }).click();
@@ -247,8 +260,10 @@ await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 
 // A dead model service: the words are still kept and the error is readable.
 await page.getByRole("button", { name: "Settings" }).click();
+await page.getByRole("button", { name: "Open API settings" }).click();
 await page.getByLabel("Service address").fill("http://127.0.0.1:9/v1");
 await page.getByRole("button", { name: "Save", exact: true }).click();
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 await page.getByPlaceholder(/Message Petunia/).fill("remember the gate code is 4411");
 await page.getByPlaceholder(/Message Petunia/).press("Enter");
 await page.getByRole("alert").filter({ hasText: "still saved to your log" }).waitFor();

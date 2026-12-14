@@ -254,3 +254,10 @@ body.capture-body { background: #0e1426; }
 .capture-out { flex: 1; min-height: 0; overflow-y: auto; font-size: 14px; line-height: 1.5; }
 .capture-out .dim { color: var(--dim); }
 .capture-reply > :first-child { margin-top: 0; }
+
+/* Settings sections */
+.dialog section:first-of-type h3 { border-top: 0; padding-top: 0; margin-top: 14px; }
+.setting-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.setting-line .hint { margin: 2px 0 0; }
+.setting-line button { flex: none; }
+.update-offer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; padding: 11px 14px; background: var(--well); border: 1px solid var(--accent-line); border-radius: 12px; }

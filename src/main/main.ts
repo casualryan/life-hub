@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
+import { spawn } from "node:child_process";
+import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
@@ -63,6 +65,7 @@ function getSettings(): Settings {
   const c = config();
   return {
     baseUrl: c.baseUrl, model: c.model, embeddingModel: c.embeddingModel, hasApiKey: !!c.apiKey,
+    version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
     captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
@@ -265,6 +268,17 @@ const handlers: Record<string, Handler> = {
     const out = await getModel().complete([{ role: "user", content: "Reply with the single word: ready" }], []);
     return out.content.trim().slice(0, 200);
   },
+  "update:check": async () => (lastUpdate = await checkForUpdate(app.getVersion(), updateSource())),
+  "update:install": async () => {
+    if (!lastUpdate?.available) throw new Error("Check for updates first.");
+    const installer = await downloadUpdate(lastUpdate, join(app.getPath("temp"), "life-hub-update"), updateSource(), (f) => mainWindow?.webContents.send("update:progress", Math.round(f * 100)));
+    if (process.env.LIFEHUB_UPDATE_API) return { installer, started: false }; // automated test: stop before running anything
+    if (process.platform !== "win32") throw new Error("Updates can only be installed on Windows.");
+    // The installer closes Life Hub, replaces it and starts the new version. Your data is not touched.
+    spawn(installer, [], { detached: true, stdio: "ignore" }).unref();
+    setTimeout(() => app.quit(), 1500);
+    return { installer, started: true };
+  },
   "window:minimize": () => mainWindow?.minimize(),
   "window:toggleFullscreen": () => mainWindow?.setFullScreen(!mainWindow.isFullScreen()),
   // With a tray icon the app keeps running so the shortcuts still work; "Quit" lives in the tray menu.
@@ -283,6 +297,12 @@ for (const [channel, fn] of Object.entries(handlers)) {
 }
 
 // ---- window -----------------------------------------------------------------
+
+let lastUpdate: UpdateInfo | null = null;
+function updateSource(): UpdateSource {
+  const test = process.env.LIFEHUB_UPDATE_API; // the automated test points this at a stand-in server
+  return test ? { ...GITHUB_SOURCE, api: test, downloadHosts: [new URL(test).host] } : GITHUB_SOURCE;
+}
 
 let mainWindow: BrowserWindow | null = null;
 let captureWindow: BrowserWindow | null = null;
