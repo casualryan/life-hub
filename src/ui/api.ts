@@ -1,4 +1,4 @@
-import type { Action, ChatMessage, Entry, Item, SearchHit, Settings, UiContext } from "../core/types.ts";
+import type { Action, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
 declare global {
   interface Window {
@@ -18,7 +18,17 @@ export const api = {
   list: (category: string | null) => call<Item[]>("memory:list", { category, limit: 300 }),
   search: (query: string, category: string | null) => call<{ hits: SearchHit[]; semanticError: string | null }>("memory:search", query, { category, limit: 30 }),
   categories: () => call<{ category: string; count: number }[]>("memory:categories"),
-  get: (id: number) => call<{ item: Item; original: Entry | null } | null>("memory:get", id),
+  get: (id: number) => call<{ item: Item; original: Entry | null; links: LinkedItem[] } | null>("memory:get", id),
+  linked: (id: number) => call<Item[]>("memory:linked", id),
+  removeLink: (a: number, b: number) => call<boolean>("links:remove", a, b),
+  createProject: (name: string) => call<Item>("projects:create", name),
+  undo: (changeId: number) => call<void>("change:undo", changeId),
+  tidyList: () => call<{ suggestions: Suggestion[]; lastRun: string | null }>("tidy:list"),
+  tidyRun: () => call<number>("tidy:run"),
+  tidyAccept: (id: number) => call<void>("tidy:accept", id),
+  tidyDismiss: (id: number) => call<void>("tidy:dismiss", id),
+  briefing: () => call<Briefing>("briefing:get"),
+  briefingNote: () => call<string>("briefing:note"),
   update: (id: number, patch: Partial<Pick<Item, "category" | "title" | "content" | "tags">>) => call<Item>("memory:update", id, patch),
   archive: (id: number) => call<Item>("memory:archive", id, true),
   getSettings: () => call<Settings>("settings:get"),
@@ -27,4 +37,5 @@ export const api = {
   win: (action: "minimize" | "toggleFullscreen" | "close") => call<void>(`window:${action}`),
 };
 
-export type { Action, ChatMessage, Entry, Item, SearchHit, Settings, UiContext };
+export type { Action, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext };
+export const PROJECT = "project";

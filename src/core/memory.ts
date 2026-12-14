@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import type { Entry, Item, ItemNote, SearchHit } from "./types.ts";
+import type { Entry, Item, ItemNote, LinkedItem, SearchHit } from "./types.ts";
 
 export interface Embedder {
   readonly model: string;
@@ -99,7 +99,7 @@ export class Memory {
     const tags = (input.tags ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
     const res = this.db
       .prepare("INSERT INTO items(created_at, updated_at, category, title, content, tags, entry_id) VALUES(?, ?, ?, ?, ?, ?, ?)")
-      .run(t, t, normalizeCategory(input.category), input.title.trim(), input.content.trim(), JSON.stringify(tags), input.entryId ?? null);
+      .run(t, t, normalizeCategory(input.category), input.title.trim(), (input.content ?? "").trim(), JSON.stringify(tags), input.entryId ?? null);
     const item = this.getItem(Number(res.lastInsertRowid))!;
     await this.reindexItem(item);
     return item;
@@ -125,12 +125,87 @@ export class Memory {
   /** Attaches new information to an existing memory without rewriting what was there. */
   async addNote(itemId: number, text: string, entryId?: number | null): Promise<Item | null> {
     if (!this.getItem(itemId)) return null;
-    const t = now();
-    this.db.prepare("INSERT INTO item_notes(item_id, created_at, text, entry_id) VALUES(?, ?, ?, ?)").run(itemId, t, text.trim(), entryId ?? null);
-    this.db.prepare("UPDATE items SET updated_at = ? WHERE id = ?").run(t, itemId);
+    this.insertNote(itemId, text, entryId ?? null, now());
+    return this.touch(itemId);
+  }
+
+  private insertNote(itemId: number, text: string, entryId: number | null, createdAt: string): number {
+    const res = this.db.prepare("INSERT INTO item_notes(item_id, created_at, text, entry_id) VALUES(?, ?, ?, ?)").run(itemId, createdAt, text.trim(), entryId);
+    return Number(res.lastInsertRowid);
+  }
+
+  /** Marks an item as just changed and refreshes its search index. */
+  private async touch(itemId: number): Promise<Item> {
+    this.db.prepare("UPDATE items SET updated_at = ? WHERE id = ?").run(now(), itemId);
     const item = this.getItem(itemId)!;
     await this.reindexItem(item);
     return item;
+  }
+
+  /** Removes later additions again (used by undo). The user's words stay in the log. */
+  async deleteNotes(noteIds: number[]): Promise<void> {
+    const touched = new Set<number>();
+    for (const id of noteIds) {
+      const row = this.db.prepare("SELECT item_id FROM item_notes WHERE id = ?").get(id) as { item_id: number } | undefined;
+      if (!row) continue;
+      this.db.prepare("DELETE FROM item_notes WHERE id = ?").run(id);
+      touched.add(row.item_id);
+    }
+    for (const itemId of touched) await this.touch(itemId);
+  }
+
+  // ---- links ---------------------------------------------------------------
+
+  /** Connects two memories. Returns false if they were already connected or cannot be. */
+  link(a: number, b: number, label = ""): boolean {
+    if (a === b || !this.getItem(a) || !this.getItem(b)) return false;
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const res = this.db.prepare("INSERT OR IGNORE INTO links(a_id, b_id, label, created_at) VALUES(?, ?, ?, ?)").run(x, y, label.trim(), now());
+    return Number(res.changes) > 0;
+  }
+
+  /** Removes a connection. Returns its label if there was one to remove, otherwise null. */
+  unlink(a: number, b: number): string | null {
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const row = this.db.prepare("SELECT label FROM links WHERE a_id = ? AND b_id = ?").get(x, y) as { label: string } | undefined;
+    if (!row) return null;
+    this.db.prepare("DELETE FROM links WHERE a_id = ? AND b_id = ?").run(x, y);
+    return row.label;
+  }
+
+  /** The non-archived memories connected to this one. */
+  linksOf(id: number): LinkedItem[] {
+    return this.db
+      .prepare(
+        `SELECT i.id, i.title, i.category, l.label FROM links l
+           JOIN items i ON i.id = CASE WHEN l.a_id = ? THEN l.b_id ELSE l.a_id END
+         WHERE (l.a_id = ? OR l.b_id = ?) AND i.archived = 0
+         ORDER BY i.category, i.title`,
+      )
+      .all(id, id, id) as unknown as LinkedItem[];
+  }
+
+  /**
+   * Folds other memories into one: their text and later additions become dated
+   * additions on the kept memory, their connections carry over, and they are
+   * archived (not destroyed). Returns what was done so it can be undone.
+   */
+  async merge(keepId: number, otherIds: number[]): Promise<{ keepId: number; mergedIds: number[]; noteIds: number[]; linkPairs: [number, number][] }> {
+    const keep = this.getItem(keepId);
+    if (!keep || keep.archived) throw new Error("The memory to keep no longer exists.");
+    const mergedIds: number[] = [], noteIds: number[] = [], linkPairs: [number, number][] = [];
+    for (const id of otherIds) {
+      const m = this.getItem(id);
+      if (!m || m.archived || id === keepId) continue;
+      noteIds.push(this.insertNote(keepId, `${m.title}: ${m.content}`, m.entry_id, m.created_at));
+      for (const n of m.notes) noteIds.push(this.insertNote(keepId, n.text, n.entry_id, n.created_at));
+      for (const l of this.linksOf(id)) if (this.link(keepId, l.id, l.label)) linkPairs.push([keepId, l.id]);
+      this.setArchived(id, true);
+      mergedIds.push(id);
+    }
+    if (!mergedIds.length) throw new Error("The memories to merge no longer exist.");
+    await this.touch(keepId);
+    return { keepId, mergedIds, noteIds, linkPairs };
   }
 
   /** Hides an item from lists and search. Nothing is ever hard-deleted. */

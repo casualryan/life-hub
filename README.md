@@ -15,9 +15,14 @@ Installing a newer release over an older one keeps all your data.
 - **Chat with memory.** Tell Petunia (the assistant) an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
 - **Nothing is lost.** Everything you type is written word-for-word to a permanent log before the model is contacted. Organized memories link back to those original words.
 - **Memory browser.** Browse by category, search by keyword and by meaning, edit or archive memories.
+- **Additions and connections.** New information about something already stored is attached to it with its date. Distinct pieces of a bigger thing (a character in a story) become their own memories, connected to it.
+- **Projects.** A page per project that gathers everything connected to it. Open a project and tell Petunia something; it lands inside.
+- **Undo.** Every change Petunia makes has an Undo button under her reply.
+- **Tidy-up.** About once a day while the app is open, Petunia reviews your memories and proposes merges, better categories and missing connections. Nothing changes until you accept, and accepted changes can be undone.
+- **Today.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
 - **Keys:** F11 toggles full screen.
 
-Not built yet: tasks, Google Calendar, dictation, background agents, file explorer.
+Not built yet: tasks, Google Calendar, dictation, quick capture, more background agents, file explorer, backup.
 
 ## Where your data lives
 

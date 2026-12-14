@@ -5,7 +5,10 @@ import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel } from "../core/llm.ts";
-import type { Settings, UiContext } from "../core/types.ts";
+import { Changes } from "../core/changes.ts";
+import { Tidy } from "../core/tidy.ts";
+import { buildBriefing, briefingNote } from "../core/briefing.ts";
+import { PROJECT_CATEGORY, type Settings, type UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-6-luna";
@@ -62,7 +65,27 @@ const memory = new Memory(db, () => {
   const c = config();
   return c.apiKey && c.embeddingModel ? new OpenAICompatibleEmbedder({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.embeddingModel }) : null;
 });
-const assistant = new Assistant(db, memory, getModel);
+const changes = new Changes(db, memory);
+const assistant = new Assistant(db, memory, changes, getModel);
+const tidy = new Tidy(db, memory, changes, getModel);
+
+const TIDY_INTERVAL_HOURS = 20;
+let tidyRunning = false;
+
+/** Runs the tidy-up review roughly once a day while the app is open. */
+async function tidyIfDue(): Promise<void> {
+  const last = tidy.lastRun();
+  const due = !last || Date.now() - new Date(last).getTime() > TIDY_INTERVAL_HOURS * 3600_000;
+  if (!due || tidyRunning) return;
+  tidyRunning = true;
+  try {
+    await tidy.run();
+  } catch {
+    // Not configured or offline: try again at the next check.
+  } finally {
+    tidyRunning = false;
+  }
+}
 
 // ---- commands the window can call ------------------------------------------
 
@@ -75,8 +98,26 @@ const handlers: Record<string, Handler> = {
   "memory:categories": () => memory.categories(),
   "memory:get": (id: number) => {
     const item = memory.getItem(Number(id));
-    return item ? { item, original: item.entry_id ? memory.getEntry(item.entry_id) : null } : null;
+    return item ? { item, original: item.entry_id ? memory.getEntry(item.entry_id) : null, links: memory.linksOf(item.id) } : null;
   },
+  "memory:linked": (id: number) => memory.linksOf(Number(id)).map((l) => memory.getItem(l.id)!),
+  "links:remove": (a: number, b: number) => memory.unlink(Number(a), Number(b)) !== null,
+  "projects:create": (name: string) => memory.saveItem({ category: PROJECT_CATEGORY, title: String(name), content: "" }),
+  "change:undo": (id: number) => changes.undo(Number(id)),
+  "tidy:list": () => ({ suggestions: tidy.list(), lastRun: tidy.lastRun() }),
+  "tidy:run": async () => {
+    if (tidyRunning) throw new Error("A tidy-up is already running.");
+    tidyRunning = true;
+    try {
+      return await tidy.run();
+    } finally {
+      tidyRunning = false;
+    }
+  },
+  "tidy:accept": (id: number) => tidy.accept(Number(id)),
+  "tidy:dismiss": (id: number) => tidy.dismiss(Number(id)),
+  "briefing:get": () => buildBriefing(memory, tidy.pendingCount()),
+  "briefing:note": () => briefingNote(db, buildBriefing(memory, tidy.pendingCount()), getModel()),
   "memory:update": (id: number, patch) => memory.updateItem(Number(id), patch),
   "memory:archive": (id: number, archived: boolean) => memory.setArchived(Number(id), !!archived),
   "settings:get": () => getSettings(),
@@ -149,6 +190,8 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(null);
     createWindow();
     void memory.backfillEmbeddings();
+    setTimeout(() => void tidyIfDue(), 60_000);
+    setInterval(() => void tidyIfDue(), 3600_000);
   });
   app.on("window-all-closed", () => app.quit());
 }

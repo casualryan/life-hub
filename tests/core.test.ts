@@ -2,6 +2,9 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openDb, type Db } from "../src/core/db.ts";
 import { Memory, ftsQuery, type Embedder } from "../src/core/memory.ts";
 import { Assistant } from "../src/core/assistant.ts";
+import { Changes } from "../src/core/changes.ts";
+import { Tidy } from "../src/core/tidy.ts";
+import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, type ChatModel, type LlmMessage } from "../src/core/llm.ts";
 // @ts-ignore - plain JS helper
 import { fakeEmbedding, startMockLlm } from "../scripts/mock-llm.mjs";
@@ -109,10 +112,10 @@ describe("assistant", () => {
       () => ({ content: "", toolCalls: [{ id: "1", name: "save_memory", arguments: JSON.stringify({ category: "story idea", title: "Mars", content: "Guy teleported to Mars", tags: ["mars"] }) }] }),
       () => ({ content: "Saved it.", toolCalls: [] }),
     ]);
-    const a = new Assistant(db, m, () => model);
+    const a = new Assistant(db, m, new Changes(db, m), () => model);
     const out = await a.handle("story idea: guy teleported to mars", { view: "memory" });
     expect(out.assistant.content).toBe("Saved it.");
-    expect(out.assistant.actions).toEqual([{ type: "saved", summary: "Saved to story idea: Mars", itemId: 1 }]);
+    expect(out.assistant.actions).toEqual([{ type: "saved", summary: "Saved to story idea: Mars", itemId: 1, changeId: 1 }]);
     const item = m.getItem(1)!;
     expect(m.getEntry(item.entry_id!)?.text).toBe("story idea: guy teleported to mars");
     expect(model.seen[1].at(-1)).toMatchObject({ role: "tool", toolCallId: "1" });
@@ -127,13 +130,13 @@ describe("assistant", () => {
       () => ({ content: "", toolCalls: [{ id: "1", name: "add_to_memory", arguments: JSON.stringify({ id: fox.id, note: "The fox is named Ember", tags: ["Ember", "fox"] }) }] }),
       () => ({ content: "Added.", toolCalls: [] }),
     ]);
-    const a = new Assistant(db, m, () => model);
+    const a = new Assistant(db, m, new Changes(db, m), () => model);
     const out = await a.handle("oh and the fox is named Ember");
     const system = model.seen[0][0].content;
     expect(system).toContain("You are Petunia");
     expect(system).toContain('"title":"Super fox"'); // found automatically, before the model asked
     expect(system).not.toContain("oh and the fox is named Ember"); // the new message is not its own context
-    expect(out.assistant.actions).toEqual([{ type: "updated", summary: "Added to story idea: Super fox", itemId: fox.id }]);
+    expect(out.assistant.actions).toEqual([{ type: "updated", summary: "Added to story idea: Super fox", itemId: fox.id, changeId: 1 }]);
     const item = m.getItem(fox.id)!;
     expect(item.notes[0].text).toBe("The fox is named Ember");
     expect(item.tags).toEqual(["fox", "ember"]);
@@ -142,13 +145,13 @@ describe("assistant", () => {
 
     // A later recall question carries the whole memory, additions included.
     const model2 = scripted([() => ({ content: "ok", toolCalls: [] })]);
-    await new Assistant(db, m, () => model2).handle("oh hey, what was that fox idea?");
+    await new Assistant(db, m, new Changes(db, m), () => model2).handle("oh hey, what was that fox idea?");
     expect(model2.seen[0][0].content).toContain('"note":"The fox is named Ember"');
   });
 
   it("logs the user's words even when the model is unreachable", async () => {
     const m = new Memory(db);
-    const a = new Assistant(db, m, () => ({ complete: async () => { throw new Error("no network"); } }));
+    const a = new Assistant(db, m, new Changes(db, m), () => ({ complete: async () => { throw new Error("no network"); } }));
     await expect(a.handle("remember the gate code 4411")).rejects.toThrow("no network");
     expect((await m.search("gate code"))[0].content).toBe("remember the gate code 4411");
   });
@@ -158,7 +161,7 @@ describe("assistant", () => {
       () => ({ content: "", toolCalls: [{ id: "1", name: "update_memory", arguments: '{"id": 99, "title": "x"}' }] }),
       (msgs) => ({ content: (msgs.at(-1) as any).content, toolCalls: [] }),
     ]);
-    const out = await new Assistant(db, new Memory(db), () => model).handle("fix it");
+    const out = await ((m) => new Assistant(db, m, new Changes(db, m), () => model))(new Memory(db)).handle("fix it");
     expect(out.assistant.content).toContain("No memory with id 99");
   });
 
@@ -168,8 +171,204 @@ describe("assistant", () => {
       () => ({ content: "", toolCalls: [{ id: "1", name: "search_memory", arguments: '{"query": "zebra"}' }] }),
       (msgs) => ({ content: (msgs.at(-1) as any).content, toolCalls: [] }),
     ]);
-    const out = await new Assistant(db, m, () => model).handle("what did I say about a zebra?");
+    const out = await new Assistant(db, m, new Changes(db, m), () => model).handle("what did I say about a zebra?");
     expect(JSON.parse(out.assistant.content)).toEqual({ results: [] });
+  });
+});
+
+describe("links, projects and undo", () => {
+  const tool = (name: string, args: unknown) => () => ({ content: "", toolCalls: [{ id: name, name, arguments: JSON.stringify(args) }] });
+  const done = () => ({ content: "ok", toolCalls: [] });
+  function scripted(steps: (() => { content: string; toolCalls: { id: string; name: string; arguments: string }[] })[]): ChatModel & { seen: LlmMessage[][] } {
+    const seen: LlmMessage[][] = [];
+    return { seen, complete: async (msgs) => { seen.push(structuredClone(msgs)); return steps.shift()!(); } };
+  }
+
+  it("connects memories both ways and hides archived ones", async () => {
+    const m = new Memory(db);
+    const story = await m.saveItem({ category: "project", title: "Fox novel", content: "" });
+    const hero = await m.saveItem({ category: "character", title: "Ember", content: "the fox" });
+    expect(m.link(hero.id, story.id, "character in")).toBe(true);
+    expect(m.link(story.id, hero.id)).toBe(false); // already connected
+    expect(m.link(story.id, story.id)).toBe(false);
+    expect(m.linksOf(story.id)).toEqual([{ id: hero.id, title: "Ember", category: "character", label: "character in" }]);
+    expect(m.linksOf(hero.id).map((l) => l.title)).toEqual(["Fox novel"]);
+    m.setArchived(hero.id, true);
+    expect(m.linksOf(story.id)).toEqual([]);
+    expect(m.unlink(story.id, hero.id)).toBe("character in");
+    expect(m.unlink(story.id, hero.id)).toBeNull();
+  });
+
+  it("saves a piece of a project already linked, shows the web to the model, and undoes each step", async () => {
+    const m = new Memory(db);
+    const ch = new Changes(db, m);
+    const story = await m.saveItem({ category: "project", title: "Fox novel", content: "A fox with superpowers", tags: ["fox"] });
+    const model = scripted([
+      tool("save_memory", { category: "character", title: "Ember", content: "The fox heroine", link_to: [story.id, 999] }),
+      tool("update_memory", { id: story.id, title: "Fox saga" }),
+      tool("add_to_memory", { id: story.id, note: "Set in Ohio", tags: ["ohio"] }),
+      done,
+    ]);
+    const a = new Assistant(db, m, ch, () => model);
+    const out = await a.handle("the fox novel has a heroine named Ember");
+    expect(model.seen[0][0].content).toContain(`Projects: Fox novel (id ${story.id})`);
+    const [saved, edited, noted] = out.assistant.actions;
+    const ember = m.getItem(saved.itemId!)!;
+    expect(m.linksOf(story.id).map((l) => l.title)).toEqual(["Ember"]);
+    expect(m.getItem(story.id)).toMatchObject({ title: "Fox saga", tags: ["fox", "ohio"] });
+
+    // The connection is visible to the model on later messages.
+    const model2 = scripted([done]);
+    await new Assistant(db, m, ch, () => model2).handle("tell me about the fox saga");
+    expect(model2.seen[0][0].content).toContain('"connected_to":[{"id":' + ember.id);
+
+    await ch.undo(noted.changeId!);
+    expect(m.getItem(story.id)).toMatchObject({ notes: [], tags: ["fox"] });
+    expect(await m.search("Ohio", { category: "project" })).toEqual([]);
+    await ch.undo(edited.changeId!);
+    expect(m.getItem(story.id)!.title).toBe("Fox novel");
+    await ch.undo(saved.changeId!);
+    expect(m.getItem(ember.id)!.archived).toBe(true);
+    expect(m.linksOf(story.id)).toEqual([]);
+    await ch.undo(saved.changeId!); // undoing twice is harmless
+    expect(a.history().find((h) => h.actions.length === 3)!.actions.map((x) => x.undone)).toEqual([true, true, true]);
+  });
+
+  it("links and unlinks on request, undoably", async () => {
+    const m = new Memory(db);
+    const ch = new Changes(db, m);
+    const x = await m.saveItem({ category: "idea", title: "X", content: "x" });
+    const y = await m.saveItem({ category: "idea", title: "Y", content: "y" });
+    const a = new Assistant(db, m, ch, () => scripted([tool("link_memories", { id: x.id, other_id: y.id, relation: "sequel to" }), done]));
+    const linked = (await a.handle("link them")).assistant.actions[0];
+    expect(linked.summary).toBe("Connected: X ↔ Y");
+    const b = new Assistant(db, m, ch, () => scripted([tool("unlink_memories", { id: y.id, other_id: x.id }), done]));
+    const unlinked = (await b.handle("unlink them")).assistant.actions[0];
+    expect(m.linksOf(x.id)).toEqual([]);
+    await ch.undo(unlinked.changeId!);
+    expect(m.linksOf(x.id)[0]).toMatchObject({ id: y.id, label: "sequel to" });
+    await ch.undo(linked.changeId!);
+    expect(m.linksOf(x.id)).toEqual([]);
+  });
+});
+
+describe("tidy-up", () => {
+  const proposing = (calls: [string, unknown][]): ChatModel => ({
+    complete: async () => ({ content: "", toolCalls: calls.map(([name, args], i) => ({ id: String(i), name, arguments: JSON.stringify(args) })) }),
+  });
+
+  async function setup() {
+    const m = new Memory(db);
+    const ch = new Changes(db, m);
+    const fox1 = await m.saveItem({ category: "story idea", title: "Super fox", content: "Fox gets superpowers" });
+    const fox2 = await m.saveItem({ category: "story ideas", title: "Fox hero", content: "A fox hit by a car becomes a hero" });
+    await m.addNote(fox2.id, "Her name is Ember");
+    const hero = await m.saveItem({ category: "character", title: "Ember", content: "fox heroine" });
+    m.link(fox2.id, hero.id);
+    return { m, ch, fox1, fox2, hero };
+  }
+
+  it("queues proposals without changing anything, and never repeats one", async () => {
+    const { m, ch, fox1, fox2, hero } = await setup();
+    const model = proposing([
+      ["propose_merge", { keep_id: fox1.id, merge_ids: [fox2.id, fox1.id, 999], reason: "same story" }],
+      ["propose_category", { id: fox2.id, category: "Story Idea", reason: "duplicate category" }],
+      ["propose_category", { id: fox1.id, category: "story idea", reason: "no-op" }], // already there
+      ["propose_link", { id: fox2.id, other_id: hero.id, reason: "already linked" }],
+      ["propose_link", { id: fox1.id, other_id: hero.id, reason: "her story" }],
+      ["propose_merge", { keep_id: 999, merge_ids: [fox1.id], reason: "bogus" }],
+    ]);
+    const tidy = new Tidy(db, m, ch, () => model);
+    expect(await tidy.run()).toBe(3);
+    expect(tidy.pendingCount()).toBe(3);
+    expect(m.listItems()).toHaveLength(3); // nothing changed yet
+    expect(m.getItem(fox2.id)!.category).toBe("story ideas");
+    expect(await tidy.run()).toBe(0); // same proposals again
+    const merge = tidy.list().find((s) => s.kind === "merge")!;
+    expect(merge.title).toBe("Merge 2 memories into “Super fox”");
+    expect(merge.detail).toEqual(["Keep: Super fox — Fox gets superpowers", "Fold in: Fox hero — A fox hit by a car becomes a hero"]);
+    tidy.dismiss(merge.id);
+    expect(await tidy.run()).toBe(0); // a dismissed proposal stays dismissed
+    expect(tidy.pendingCount()).toBe(2);
+    expect(tidy.lastRun()).not.toBeNull();
+  });
+
+  it("merges on acceptance, keeps everything findable, and undoes cleanly", async () => {
+    const { m, ch, fox1, fox2, hero } = await setup();
+    const tidy = new Tidy(db, m, ch, () => proposing([["propose_merge", { keep_id: fox1.id, merge_ids: [fox2.id], reason: "same story" }]]));
+    await tidy.run();
+    const s = tidy.list()[0];
+    await tidy.accept(s.id);
+    const kept = m.getItem(fox1.id)!;
+    expect(kept.notes.map((n) => n.text)).toEqual(["Fox hero: A fox hit by a car becomes a hero", "Her name is Ember"]);
+    expect(m.getItem(fox2.id)!.archived).toBe(true);
+    expect(m.linksOf(fox1.id).map((l) => l.id)).toEqual([hero.id]); // connection carried over
+    expect((await m.search("hit by a car")).map((h) => h.id)).toEqual([fox1.id]);
+    const accepted = tidy.list()[0];
+    expect(accepted).toMatchObject({ status: "accepted", undone: false });
+    await expect(tidy.accept(s.id)).rejects.toThrow("no longer open");
+
+    await ch.undo(accepted.changeId!);
+    expect(m.getItem(fox1.id)!.notes).toEqual([]);
+    expect(m.getItem(fox2.id)).toMatchObject({ archived: false, notes: [{ text: "Her name is Ember" }] });
+    expect(m.linksOf(fox1.id)).toEqual([]);
+    expect(m.linksOf(fox2.id).map((l) => l.id)).toEqual([hero.id]);
+    expect(tidy.list()[0].undone).toBe(true);
+  });
+
+  it("applies category and link proposals, and drops ones that no longer apply", async () => {
+    const { m, ch, fox1, fox2, hero } = await setup();
+    const tidy = new Tidy(db, m, ch, () => proposing([
+      ["propose_category", { id: fox2.id, category: "story idea", reason: "r" }],
+      ["propose_link", { id: fox1.id, other_id: hero.id, reason: "r" }],
+    ]));
+    await tidy.run();
+    const [link, cat] = tidy.list();
+    await tidy.accept(cat.id);
+    expect(m.getItem(fox2.id)!.category).toBe("story idea");
+    m.setArchived(hero.id, true); // the user archived it before deciding
+    expect(tidy.list().filter((s) => s.status === "pending")).toEqual([]);
+    await expect(tidy.accept(link.id)).rejects.toThrow();
+    await ch.undo(tidy.list()[0].changeId!);
+    expect(m.getItem(fox2.id)!.category).toBe("story ideas");
+  });
+
+  it("does nothing with fewer than two memories", async () => {
+    const m = new Memory(db);
+    const tidy = new Tidy(db, m, new Changes(db, m), () => ({ complete: async () => { throw new Error("should not be called"); } }));
+    expect(await tidy.run()).toBe(0);
+  });
+});
+
+describe("briefing", () => {
+  it("picks recent items, older items to revisit, and projects", async () => {
+    const m = new Memory(db);
+    const proj = await m.saveItem({ category: "project", title: "Fox novel", content: "" });
+    const old1 = await m.saveItem({ category: "idea", title: "Old one", content: "x" });
+    const old2 = await m.saveItem({ category: "idea", title: "Old two", content: "y" });
+    const fresh = await m.saveItem({ category: "idea", title: "Fresh", content: "z" });
+    m.link(proj.id, fresh.id);
+    const longAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
+    db.prepare("UPDATE items SET created_at = ?, updated_at = ? WHERE id IN (?, ?)").run(longAgo, longAgo, old1.id, old2.id);
+    const b = buildBriefing(m, 2);
+    expect(b).toMatchObject({ total: 4, addedThisWeek: 2, pendingSuggestions: 2 });
+    expect(b.revisit.map((i) => i.title).sort()).toEqual(["Old one", "Old two"]);
+    expect(b.recent.slice(0, 2).map((i) => i.title).sort()).toEqual(["Fox novel", "Fresh"]);
+    expect(b.projects).toEqual([{ item: expect.objectContaining({ title: "Fox novel" }), linked: 1 }]);
+    expect(buildBriefing(m, 0).revisit.map((i) => i.id)).toEqual(b.revisit.map((i) => i.id)); // stable within a day
+
+    let calls = 0;
+    const model: ChatModel = { complete: async (msgs) => { calls++; expect(msgs[1].content).toContain("Old one"); return { content: " Good morning. ", toolCalls: [] }; } };
+    expect(await briefingNote(db, b, model)).toBe("Good morning.");
+    expect(await briefingNote(db, b, model)).toBe("Good morning.");
+    expect(calls).toBe(1); // written once per day
+  });
+
+  it("has nothing to say about an empty memory", async () => {
+    const m = new Memory(db);
+    const b = buildBriefing(m, 0);
+    expect(b).toMatchObject({ total: 0, recent: [], revisit: [], projects: [] });
+    expect(await briefingNote(db, b, { complete: async () => { throw new Error("should not be called"); } })).toBe("");
   });
 });
 
@@ -181,7 +380,7 @@ describe("over the wire", () => {
     mock = await startMockLlm();
     const cfg = { baseUrl: mock.url, apiKey: "test-key" };
     const m = new Memory(db, () => new OpenAICompatibleEmbedder({ ...cfg, model: "emb" }));
-    const a = new Assistant(db, m, () => new OpenAIResponsesModel({ ...cfg, model: "chat" }));
+    const a = new Assistant(db, m, new Changes(db, m), () => new OpenAIResponsesModel({ ...cfg, model: "chat" }));
     const saved = await a.handle("I got a story idea about a guy who gets teleported to mars and it's populated by mexicans");
     expect(saved.assistant.actions[0].type).toBe("saved");
     const recalled = await a.handle("what was that thing about the red planet?");

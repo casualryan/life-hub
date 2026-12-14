@@ -38,12 +38,23 @@ export function fakeChat(body) {
     return reply("Done.");
   }
   const text = last.content ?? "";
+  const instructions = body.instructions ?? "";
+  if (instructions.includes("daily briefing")) return reply("Good morning. You have been busy with story ideas; maybe give the Mars one another look.");
+  if (instructions.includes("tidy-up routine")) {
+    const ideas = JSON.parse(text.slice(text.indexOf("Memories:") + 9)).filter((m) => m.category.includes("idea")).map((m) => m.id).sort((a, b) => a - b);
+    if (ideas.length < 2) return reply("Nothing to tidy.");
+    return reply("", [
+      ...call("propose_merge", { keep_id: ideas[0], merge_ids: ideas.slice(1), reason: "These look like the same idea." }),
+      ...call("propose_link", { id: ideas[0], other_id: ideas[0], reason: "nonsense the app must ignore" }),
+    ]);
+  }
+  const openProject = /They have this project open \(id (\d+)\)/.exec(instructions)?.[1];
   const relatedId = /"id":(\d+),"type":"memory"/.exec(body.instructions ?? "")?.[1];
   if (/\b(also|add that|more on)\b/i.test(text) && relatedId) return reply("", call("add_to_memory", { id: Number(relatedId), note: text }));
   if (/\b(what|which|find|recall|remember when|did i)\b/i.test(text)) return reply("", call("search_memory", { query: text }));
   if (/\bidea\b/i.test(text)) {
     const about = text.replace(/^.*?idea\s*(about|for|:)?\s*/i, "");
-    return reply("", call("save_memory", { category: /story/i.test(text) ? "story idea" : "idea", title: about.slice(0, 60), content: about, tags: [] }));
+    return reply("", call("save_memory", { category: /story/i.test(text) ? "story idea" : "idea", title: about.slice(0, 60), content: about, tags: [], ...(openProject ? { link_to: [Number(openProject)] } : {}) }));
   }
   return reply("Hello! Tell me something to remember, or ask me about something you told me before.");
 }
@@ -65,8 +76,12 @@ export function fakeResponses(body, res) {
   else return fail("last input item must be a user message or a function_call_output");
   const msg = fakeChat({ messages: [asChat], instructions: body.instructions }).choices[0].message;
   if (msg.tool_calls) {
-    const c = msg.tool_calls[0];
-    return { output: [{ type: "reasoning", id: "rs_" + c.id, summary: [] }, { type: "function_call", id: "fc_" + c.id, call_id: c.id, name: c.function.name, arguments: c.function.arguments }] };
+    return {
+      output: [
+        { type: "reasoning", id: "rs_" + msg.tool_calls[0].id, summary: [] },
+        ...msg.tool_calls.map((c) => ({ type: "function_call", id: "fc_" + c.id, call_id: c.id, name: c.function.name, arguments: c.function.arguments })),
+      ],
+    };
   }
   return { output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: msg.content }] }] };
 }

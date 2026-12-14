@@ -48,14 +48,60 @@ await shot("2-chat.png");
 await box.fill("also the guy on mars opens a taqueria");
 await box.press("Enter");
 await page.getByText('Added that to "').waitFor();
+await page.locator(".sidebar").getByText("Everything").click();
 await page.locator(".card").filter({ hasText: "1 added later" }).waitFor();
 assert.equal(await page.locator(".card").count(), 1, "the addition must not create a second memory");
 
 // Open the memory from the chat link; the original words are attached.
-await page.locator(".action.link").first().click();
+await page.locator(".action .link").first().click();
 await page.getByText("Your original words").waitFor();
 await page.locator(".note-row").filter({ hasText: "taqueria" }).waitFor();
 await shot("3-detail.png");
+
+// Undo the addition from the chat: the memory goes back to how it was.
+await page.locator(".action").filter({ hasText: "Added to" }).getByRole("button", { name: "Undo" }).click();
+await page.locator(".action").filter({ hasText: "Added to" }).getByText("Undone").waitFor();
+await page.locator(".note-row").waitFor({ state: "detached" });
+
+// Projects: create one, then tell Petunia something while it is open; it lands inside the project.
+await page.getByRole("button", { name: "+ New project" }).click();
+await page.getByLabel("New project name").fill("Mars book");
+await page.getByLabel("New project name").press("Enter");
+await page.locator(".card-title.big").filter({ hasText: "Mars book" }).waitFor();
+await box.fill("idea about a martian sidekick dog");
+await box.press("Enter");
+await page.locator(".main .card").filter({ hasText: "martian sidekick dog" }).click();
+await page.locator(".chip").filter({ hasText: "Mars book" }).waitFor();
+await shot("5-project.png");
+
+// Tidy-up: proposals wait for a decision; accepting merges, undo restores.
+await page.locator(".sidebar").getByText("Tidy-up").click();
+await page.getByRole("button", { name: "Run tidy-up now" }).click();
+await page.getByText("1 new suggestion.").waitFor();
+await page.locator(".sidebar .badge").filter({ hasText: "1" }).waitFor();
+await page.getByText("Merge 2 memories into").waitFor();
+await shot("6-tidy.png");
+await page.locator(".sidebar").getByText("Everything").click();
+await page.locator(".main .card").nth(2).waitFor();
+assert.equal(await page.locator(".main .card").count(), 3, "a proposal alone must not change anything");
+await page.locator(".sidebar").getByText("Tidy-up").click();
+await page.getByRole("button", { name: "Accept" }).click();
+await page.getByText("No suggestions waiting.").waitFor();
+await page.locator(".sidebar").getByText("Everything").click();
+await page.locator(".note-row").filter({ hasText: "martian sidekick dog" }).waitFor(); // the Mars memory is still open from earlier
+assert.equal(await page.locator(".main .card").count(), 2, "the merged memory should be folded into the kept one");
+await page.locator(".sidebar").getByText("Tidy-up").click();
+await page.locator(".suggestion").getByRole("button", { name: "Undo" }).click();
+await page.locator(".suggestion").getByText("Undone").waitFor();
+await page.locator(".sidebar").getByText("Everything").click();
+await page.locator(".main .card").nth(2).waitFor();
+
+// Today: Petunia's note plus the day's picks.
+await page.locator(".sidebar").getByText("Today").click();
+await page.getByText("Good morning.").waitFor();
+await page.locator(".main .card").filter({ hasText: "Mars book" }).first().waitFor();
+await shot("7-today.png");
+await page.locator(".sidebar").getByText("Everything").click();
 
 // The search box finds it by meaning, too.
 await page.getByPlaceholder(/Search everything/).fill("planet");
@@ -76,6 +122,7 @@ await page.getByRole("button", { name: "Save", exact: true }).click();
 await page.getByPlaceholder(/Message Petunia/).fill("remember the gate code is 4411");
 await page.getByPlaceholder(/Message Petunia/).press("Enter");
 await page.getByRole("alert").filter({ hasText: "still saved to your log" }).waitFor();
+await page.locator(".sidebar").getByText("Everything").click();
 await page.getByPlaceholder(/Search everything/).fill("gate code");
 await page.locator(".card.log").filter({ hasText: "4411" }).waitFor();
 await shot("4-offline.png");

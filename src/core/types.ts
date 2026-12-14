@@ -6,6 +6,16 @@ export interface ItemNote {
   entry_id: number | null;
 }
 
+/** A memory connected to another one. */
+export interface LinkedItem {
+  id: number;
+  title: string;
+  category: string;
+  label: string;
+}
+
+export const PROJECT_CATEGORY = "project";
+
 export interface Item {
   notes: ItemNote[];
   id: number;
@@ -41,9 +51,12 @@ export interface SearchHit {
 
 /** Something the assistant did, shown to the user under its reply. */
 export interface Action {
-  type: "saved" | "updated" | "searched" | "listed" | "archived";
+  type: "saved" | "updated" | "searched" | "listed" | "archived" | "linked";
   summary: string;
   itemId?: number;
+  /** Present when this action changed something and can be undone. */
+  changeId?: number;
+  undone?: boolean;
 }
 
 export interface ChatMessage {
@@ -60,6 +73,29 @@ export interface UiContext {
   selectedItemId?: number | null;
   searchQuery?: string;
   categoryFilter?: string | null;
+}
+
+/** A tidy-up proposal, described in words the user can judge. */
+export interface Suggestion {
+  id: number;
+  created_at: string;
+  kind: "merge" | "category" | "link";
+  title: string;
+  detail: string[];
+  reason: string;
+  status: "pending" | "accepted" | "dismissed";
+  changeId: number | null;
+  undone: boolean;
+}
+
+export interface Briefing {
+  date: string;
+  total: number;
+  addedThisWeek: number;
+  recent: Item[];
+  revisit: Item[];
+  projects: { item: Item; linked: number }[];
+  pendingSuggestions: number;
 }
 
 export interface Settings {

@@ -9,6 +9,9 @@ export type Db = DatabaseSync;
  *  - entries:    append-only log of everything the user said, verbatim. Never edited or deleted.
  *  - items:      organized memories derived from entries (ideas, goals, facts...). Editable.
  *  - item_notes: things added to an existing memory later, each kept with its date.
+ *  - links:      connections between memories. A project is a memory in category "project"; its contents are linked to it.
+ *  - changes:    what the assistant changed, with enough detail to undo it.
+ *  - suggestions: tidy-up proposals waiting for the user's decision.
  *  - search_fts: keyword index over both.
  *  - embeddings: semantic vectors for both.
  *  - messages:   the chat transcript.
@@ -54,6 +57,30 @@ export function openDb(path: string): Db {
       model TEXT NOT NULL,
       vec BLOB NOT NULL,
       PRIMARY KEY (kind, ref_id)
+    );
+    CREATE TABLE IF NOT EXISTS links (
+      a_id INTEGER NOT NULL REFERENCES items(id),
+      b_id INTEGER NOT NULL REFERENCES items(id),
+      label TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (a_id, b_id)
+    );
+    CREATE TABLE IF NOT EXISTS changes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      data TEXT NOT NULL,
+      undone INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS suggestions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      data TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      signature TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      change_id INTEGER REFERENCES changes(id)
     );
     CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
