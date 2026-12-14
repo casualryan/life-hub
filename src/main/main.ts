@@ -1,7 +1,8 @@
 import { Notification, session } from "electron";
 import { Tasks } from "../core/tasks.ts";
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
-import { registerPlannerUndo } from "../core/planner.ts";
+import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
+import type { CalEvent } from "../core/google.ts";
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
@@ -152,7 +153,44 @@ registerPlannerUndo(changes, planner);
 const calendarStatus = () => ({ mode: calendar.mode, serviceEmail: serviceEmail(), calendarId: kvGet(db, "googleCalendarId") || "", connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
 const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner);
 
+// Notifications for what is on Google Calendar: reminders at their moment, other timed events ten minutes ahead.
+let upcoming: CalEvent[] = [];
+async function refreshUpcoming() {
+  if (!calendar.connected) return void (upcoming = []);
+  try {
+    upcoming = await calendar.listEvents(new Date(Date.now() - 15 * 60_000), new Date(Date.now() + 24 * 3600_000));
+  } catch {
+    // offline or signed out: keep what we had
+  }
+}
+function showCalendarNotifications() {
+  let seen: string[] = [];
+  try {
+    seen = JSON.parse(kvGet(db, "notifiedEvents") || "[]");
+  } catch {}
+  const now = Date.now();
+  let changed = false;
+  for (const e of upcoming) {
+    if (e.allDay) continue;
+    const start = new Date(e.start).getTime();
+    const at = e.reminder ? start : start - 10 * 60_000;
+    const key = `${e.id}@${e.start}`;
+    if (now < at || now > start + 10 * 60_000 || seen.includes(key)) continue;
+    seen.push(key);
+    changed = true;
+    if (Notification.isSupported()) {
+      const clock = new Date(e.start).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+      const n = new Notification({ title: e.reminder ? "Reminder" : `At ${clock}`, body: e.title + (e.location ? "\n" + e.location : ""), icon: trayIcon(64) });
+      n.on("click", () => showMain());
+      n.show();
+    }
+    mainWindow?.webContents.send("reminder", e.title);
+  }
+  if (changed) kvSet(db, "notifiedEvents", JSON.stringify(seen.slice(-200)));
+}
+
 function showReminders() {
+  showCalendarNotifications();
   for (const t of tasks.takeDueReminders()) {
     if (Notification.isSupported()) {
       const n = new Notification({ title: "Reminder", body: t.title + (t.notes ? "\n" + t.notes : ""), icon: trayIcon(64) });
@@ -242,11 +280,18 @@ async function tidyIfDue(): Promise<void> {
 
 type Handler = (...args: any[]) => unknown;
 const handlers: Record<string, Handler> = {
-  "chat:send": (text: string, ui?: UiContext) => assistant.handle(String(text), ui),
+  "chat:send": async (text: string, ui?: UiContext) => {
+    try {
+      return await assistant.handle(String(text), ui);
+    } finally {
+      void refreshUpcoming();
+    }
+  },
   "capture:send": async (text: string) => {
     try {
       return await assistant.handle(String(text), undefined, "capture");
     } finally {
+      void refreshUpcoming();
       mainWindow?.webContents.send("data:changed");
     }
   },
@@ -358,7 +403,15 @@ const handlers: Record<string, Handler> = {
     await activateApp(Number(pid));
   },
   "tasks:list": (includeDone?: boolean) => tasks.list({ includeDone: !!includeDone }),
-  "tasks:add": (input) => tasks.add(input ?? {}),
+  "tasks:add": async (input) => {
+    // A dated item goes on Google Calendar when it is connected; undated ones stay on the to-do list.
+    if (calendar.connected && (input?.due || input?.remind_at)) {
+      await addDatedToCalendar(planner, input);
+      void refreshUpcoming();
+      return null;
+    }
+    return tasks.add(input ?? {});
+  },
   "tasks:update": (id: number, patch) => tasks.update(Number(id), patch ?? {}),
   "tasks:remove": (id: number) => tasks.remove(Number(id)),
   "calendar:status": () => calendarStatus(),
@@ -581,6 +634,8 @@ if (!app.requestSingleInstanceLock()) {
     void memory.backfillEmbeddings();
     setTimeout(() => void tidyIfDue(), 60_000);
     setTimeout(backupIfDue, 30_000);
+    void refreshUpcoming();
+    setInterval(() => void refreshUpcoming(), 5 * 60_000);
     setTimeout(showReminders, 5_000);
     setInterval(showReminders, 20_000);
     setInterval(() => {

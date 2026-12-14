@@ -15,7 +15,7 @@ const WHEN = "Local time in the form 2026-12-15T15:00, or just a day (2026-12-15
 export const PLANNER_TOOLS: ToolSpec[] = [
   {
     name: "add_task",
-    description: "Add a task or reminder to the user's task list. Use remind_at when they want to be reminded at a certain moment: Life Hub shows a Windows notification then. Works without Google.",
+    description: "Add a to-do or a reminder. With remind_at (or a due date) and Google Calendar connected, it is put on the user's Google Calendar so it shows and notifies on their phone as well as in Life Hub. Without a date it goes on Life Hub's own to-do list.",
     parameters: {
       type: "object",
       properties: {
@@ -44,7 +44,10 @@ export const PLANNER_TOOLS: ToolSpec[] = [
     description: "Put an event on the user's Google Calendar. Give a day only (no time) for an all-day event. Without an end, timed events last one hour.",
     parameters: {
       type: "object",
-      properties: { title: { type: "string" }, start: { type: "string", description: WHEN }, end: { type: "string", description: WHEN }, location: { type: "string" }, description: { type: "string" } },
+      properties: {
+        title: { type: "string" }, start: { type: "string", description: WHEN }, end: { type: "string", description: WHEN }, location: { type: "string" }, description: { type: "string" },
+        notify_minutes_before: { type: "number", description: "Only when the user asks to be alerted about this event itself: minutes before the start for Google's notification." },
+      },
       required: ["title", "start"],
     },
   },
@@ -73,6 +76,12 @@ function spanEnd(value: string): Date {
   return d;
 }
 
+/** Puts a dated to-do or reminder on Google Calendar: a short notifying event, or an all-day one for a day without a time. */
+export async function addDatedToCalendar(p: Planner, input: { title?: string; notes?: string; due?: string | null; remind_at?: string | null }): Promise<CalEvent> {
+  const when = String(input.remind_at || input.due);
+  return p.calendar.createEvent({ title: input.title, start: when, description: input.notes ?? "", reminder: true });
+}
+
 /** Teaches the undo system how to reverse planner changes. Call once at start-up. */
 export function registerPlannerUndo(changes: Changes, p: Planner): void {
   changes.register("task_created", async (d: { id: number }) => void (p.tasks.get(d.id) && p.tasks.remove(d.id)));
@@ -89,6 +98,13 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
   };
   switch (name) {
     case "add_task": {
+      if (p.calendar.connected && (args.remind_at || args.due)) {
+        // Anything with a date belongs on Google Calendar, so it is visible everywhere.
+        const e = await addDatedToCalendar(p, args);
+        const summary = `Added to calendar: ${e.title}, ${whenText(e.start)}`;
+        actions.push({ type: "saved", summary, changeId: changes.record(summary, { kind: "custom", handler: "event_created", data: { id: e.id } }) });
+        return { added: true, on_google_calendar: true, event: eventOut(e) };
+      }
       const t = p.tasks.add(args);
       const summary = `Added task: ${t.title}` + (t.remind_at ? ` (reminder ${clock(t.remind_at)})` : t.due ? ` (due ${whenText(t.due)})` : "");
       actions.push({ type: "saved", summary, changeId: changes.record(summary, { kind: "custom", handler: "task_created", data: { id: t.id } }) });
@@ -102,6 +118,7 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
     case "update_task": {
       const before = p.tasks.get(Number(args.id));
       if (!before) throw new Error(`There is no task with id ${args.id}. Use list_tasks to find it.`);
+      if (p.calendar.connected && (args.due || args.remind_at)) throw new Error("With Google Calendar connected, dated things live on the calendar, not the to-do list. Use create_event (or add_task with remind_at) for the dated version, then delete_task for this one.");
       const t = p.tasks.update(before.id, args);
       const summary = !before.done_at && t.done_at ? `Marked done: ${t.title}` : `Changed task: ${t.title}`;
       actions.push({ type: "updated", summary, changeId: changes.record(summary, { kind: "custom", handler: "task_changed", data: { before } }) });
@@ -123,7 +140,7 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
       return { events: events.map(eventOut) };
     }
     case "create_event": {
-      const e = await cal().createEvent(args);
+      const e = await cal().createEvent({ ...args, notifyMinutesBefore: typeof args.notify_minutes_before === "number" ? args.notify_minutes_before : undefined });
       const summary = `Added to calendar: ${e.title}, ${whenText(e.start)}`;
       actions.push({ type: "saved", summary, changeId: changes.record(summary, { kind: "custom", handler: "event_created", data: { id: e.id } }) });
       return { created: true, event: eventOut(e) };
@@ -149,15 +166,25 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
 /** What the system prompt says about tasks and the calendar. */
 export function plannerPrompt(p: Planner): string[] {
   const open = p.tasks.list().length;
-  return [
+  const common = [
     "",
     "Tasks, reminders and calendar:",
     "- Work out exact dates yourself from the current date and time above (\"Tuesday\" means the next Tuesday; \"at 3\" for an appointment means 15:00 unless it is clearly a morning thing). Ask with ask_user only when the day or am/pm is a real toss-up.",
-    "- A reminder is a task with remind_at. \"Remind me two hours before\" an appointment at 15:00 means add_task with remind_at 13:00 that day, titled with what to do.",
-    "- Things to do go in tasks (add_task), not in memory. Appointments and events go on the calendar (create_event). One message can need both, e.g. an appointment plus a reminder before it.",
-    `- The user has ${open} open ${open === 1 ? "task" : "tasks"}; call list_tasks to see them.`,
-    p.calendar.connected
-      ? "- Google Calendar is connected. Before creating an event, you may check list_events for clashes when it matters. In replies, state the day, date and time you used so the user can catch a mistake."
-      : "- Google Calendar is NOT connected, so events cannot be read or created. For an appointment, say so, mention it can be connected on the Calendar tab, and offer or add a reminder task instead.",
+    "- Things to do go in tasks or on the calendar, not in memory.",
+    `- The user has ${open} open ${open === 1 ? "to-do" : "to-dos"}; call list_tasks to see them.`,
+  ];
+  if (!p.calendar.connected) {
+    return [
+      ...common,
+      "- Google Calendar is NOT connected, so events cannot be read or created. For an appointment, say so, mention it can be connected in Settings, and add a reminder task instead (add_task with remind_at; Life Hub shows a Windows notification then).",
+      "- \"Remind me two hours before\" an appointment at 15:00 means add_task with remind_at 13:00 that day, titled with what to do.",
+    ];
+  }
+  return [
+    ...common,
+    "- Google Calendar is connected, and the rule is: ANYTHING with a date or time goes on Google Calendar, so the user sees it on their phone. Only to-dos with no date stay on Life Hub's own list.",
+    "- Something the user attends or does over a span of time (appointment, meeting, work shift, class, trip) is create_event with its real start and end. A work schedule is one event per shift, each with start and end.",
+    "- A reminder (\"remind me at 1 to get lunch\", \"remind me two hours before\" an appointment at 15:00 → 13:00) is add_task with remind_at and a title saying what to do; it becomes a short Google Calendar event that notifies at that moment. One message can need both an event and a reminder.",
+    "- Before creating events you may check list_events for clashes when it matters. In replies, state the day, date and time you used so the user can catch a mistake, and say it is on their Google Calendar.",
   ];
 }

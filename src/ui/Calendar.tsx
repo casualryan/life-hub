@@ -252,7 +252,7 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
               >
                 <span className="month-num">{d.getDate()}</span>
                 {items.slice(0, 3).map((i) => (
-                  <span key={i.key} className={"month-chip" + (i.task ? " task" : "")}>{i.time && <span className="chip-time">{i.time}</span>}{i.text}</span>
+                  <span key={i.key} className={"month-chip" + (i.task ? " task" : "")} title={i.task ? "On Life Hub's own list, not on Google Calendar" : undefined}>{i.time && <span className="chip-time">{i.time}</span>}{i.text}</span>
                 ))}
                 {items.length > 3 && <span className="month-more">+{items.length - 3} more</span>}
               </button>
@@ -270,10 +270,11 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
               <button className="agenda-row" onClick={() => setOpenEvent(openEvent === e.id ? null : e.id)}>
                 <span className="agenda-time">{e.allDay ? "All day" : dayKey(new Date(e.start)) === selectedDay ? time(e.start) : "Continues"}</span>
                 <span className="agenda-title">{e.title}</span>
+                {e.reminder && <span className="agenda-where">Reminder</span>}
               </button>
               {openEvent === e.id && (
                 <div className="agenda-detail">
-                  {!e.allDay && <div>{time(e.start)} – {time(e.end)}</div>}
+                  {!e.allDay && !e.reminder && <div>{time(e.start)} – {time(e.end)}</div>}
                   {e.location && <div>{e.location}</div>}
                   {e.description && <div className="agenda-desc">{e.description}</div>}
                   <div className="row wrap">
@@ -292,8 +293,9 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
         </section>
 
         <section className="cal-panel" aria-label="Tasks">
-          <h2>Tasks and reminders</h2>
-          <input className="task-add" aria-label="Add a task" placeholder={selectedDay === todayKey ? "Add a task, then Enter" : `Add a task for ${pickedDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, then Enter`} value={newTask} onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void addTask()} />
+          <h2>{status.connected ? "To-do list" : "Tasks and reminders"}</h2>
+          {status.connected && <div className="hint">Anything with a date goes on your Google Calendar. This list is for things without one.</div>}
+          <input className="task-add" aria-label="Add a task" placeholder={selectedDay === todayKey ? "Add a to-do, then Enter" : `Add to ${pickedDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${status.connected ? " on Google Calendar" : ""}, then Enter`} value={newTask} onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void addTask()} />
           {tasks.length === 0 && <div className="agenda-empty">No tasks. Add one above, or tell Petunia "remind me to…".</div>}
           {tasks.map((t) => <TaskRow key={t.id} t={t} onChanged={changed} />)}
           <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? "Hide finished" : "Show finished"}</button>

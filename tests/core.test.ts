@@ -644,10 +644,19 @@ describe("google calendar", () => {
     const out = await a.handle("dentist tuesday at 3, remind me 2 hours before to get lunch");
     expect(seen[0][0].content).toContain("Google Calendar is connected");
     const results = seen[2].filter((x) => x.role === "tool").map((x) => JSON.parse(x.content));
-    expect(results[2].events).toEqual([{ id: "ev1", title: "Dentist", start: "2030-03-05T15:00 (Tue)", end: "2030-03-05T16:00 (Tue)" }]);
-    expect(results[3].tasks).toMatchObject([{ title: "Get lunch before the dentist", remind_at: "2030-03-05T13:00 (Tue)", done: false }]);
+    // Both the appointment and the reminder are on Google Calendar; nothing dated stays only in Life Hub.
+    expect(results[2].events).toEqual([
+      { id: "ev2", title: "Get lunch before the dentist", start: "2030-03-05T13:00 (Tue)", end: "2030-03-05T13:15 (Tue)" },
+      { id: "ev1", title: "Dentist", start: "2030-03-05T15:00 (Tue)", end: "2030-03-05T16:00 (Tue)" },
+    ]);
+    expect(results[3].tasks).toEqual([]);
+    const reminder = mock.state.google.events.find((e: any) => e.id === "ev2");
+    expect(reminder.reminders).toEqual({ useDefault: false, overrides: [{ method: "popup", minutes: 0 }] }); // the phone buzzes at 1:00
+    expect((await cal.getEvent("ev2")).reminder).toBe(true);
+    expect((await cal.getEvent("ev1")).reminder).toBe(false);
+    expect(seen[0][0].content).toContain("ANYTHING with a date or time goes on Google Calendar");
     const undoable = out.assistant.actions.filter((x) => x.changeId);
-    expect(undoable.map((x) => x.summary.split(":")[0])).toEqual(["Added to calendar", "Added task"]);
+    expect(undoable.map((x) => x.summary.split(":")[0])).toEqual(["Added to calendar", "Added to calendar"]);
     for (const x of undoable) await changes.undo(x.changeId!);
     expect(mock.state.google.events).toEqual([]);
     expect(planner.tasks.list()).toEqual([]);
@@ -671,8 +680,16 @@ describe("google calendar", () => {
     expect(mock.state.google.events).toEqual([]);
     await changes.undo(actions.at(-1).changeId);
     expect(mock.state.google.events.map((e: any) => e.summary)).toEqual(["Lunch"]);
+    mock.state.google.events.length = 0;
 
-    const t: any = await runPlannerTool("add_task", { title: "Call mom", due: "2030-03-06" }, planner, changes, actions);
+    // With the calendar connected a dated to-do goes to Google (all day), and an undated one stays on the list.
+    const dated: any = await runPlannerTool("add_task", { title: "Renew passport", due: "2030-03-06" }, planner, changes, actions);
+    expect(dated).toMatchObject({ on_google_calendar: true, event: { title: "Renew passport", start: "2030-03-06 (Wed, all day)" } });
+    expect(planner.tasks.list()).toEqual([]);
+    const noisy: any = await runPlannerTool("create_event", { title: "Shift", start: "2030-03-07T09:00", end: "2030-03-07T17:00", notify_minutes_before: 30 }, planner, changes, actions);
+    expect(mock.state.google.events.find((e: any) => e.id === noisy.event.id).reminders.overrides).toEqual([{ method: "popup", minutes: 30 }]);
+    const t: any = await runPlannerTool("add_task", { title: "Call mom" }, planner, changes, actions);
+    await expect(runPlannerTool("update_task", { id: t.task.id, due: "2030-03-06" }, planner, changes, actions)).rejects.toThrow("live on the calendar");
     await runPlannerTool("update_task", { id: t.task.id, done: true }, planner, changes, actions);
     expect(actions.at(-1).summary).toBe("Marked done: Call mom");
     await changes.undo(actions.at(-1).changeId);

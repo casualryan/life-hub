@@ -62,6 +62,8 @@ export interface CalEvent {
   location: string;
   description: string;
   link: string | null;
+  /** A reminder Life Hub put on the calendar (a short event that notifies at its start). */
+  reminder: boolean;
 }
 
 export interface EventInput {
@@ -70,6 +72,10 @@ export interface EventInput {
   end?: string | null;
   location?: string;
   description?: string;
+  /** Have Google notify this many minutes before the start (0 = at the start). Undefined keeps the calendar's default. */
+  notifyMinutesBefore?: number | null;
+  /** Marks the event as a Life Hub reminder: 15 minutes long, notifying at its start. */
+  reminder?: boolean;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -110,6 +116,7 @@ export function fromGoogle(g: any): CalEvent {
     location: g.location ?? "",
     description: g.description ?? "",
     link: g.htmlLink ?? null,
+    reminder: g.extendedProperties?.private?.lifehub === "reminder",
   };
 }
 
@@ -340,7 +347,15 @@ export class GoogleCalendar {
     const title = String(input.title ?? "").trim();
     if (!title) throw new Error("An event needs a title.");
     if (!input.start) throw new Error("An event needs a start.");
-    const body = { summary: title, location: input.location ?? "", description: input.description ?? "", ...toGoogleTimes(String(input.start), input.end, this.timeZone()) };
+    const start = String(input.start);
+    const end = input.reminder && !DAY.test(start) && !input.end ? new Date(moment(start, "The start").getTime() + 15 * 60_000).toISOString() : input.end;
+    const notify = input.notifyMinutesBefore ?? (input.reminder && !DAY.test(start) ? 0 : null);
+    const body = {
+      summary: title, location: input.location ?? "", description: input.description ?? "",
+      ...toGoogleTimes(start, end, this.timeZone()),
+      ...(notify !== null && notify >= 0 && !DAY.test(start) ? { reminders: { useDefault: false, overrides: [{ method: "popup", minutes: Math.min(Math.round(notify), 40320) }] } } : {}),
+      ...(input.reminder ? { extendedProperties: { private: { lifehub: "reminder" } } } : {}),
+    };
     return fromGoogle(await this.call("POST", this.eventPath(), body));
   }
 
@@ -352,6 +367,7 @@ export class GoogleCalendar {
     }
     if (patch.location !== undefined) body.location = patch.location;
     if (patch.description !== undefined) body.description = patch.description;
+    if (typeof patch.notifyMinutesBefore === "number" && patch.notifyMinutesBefore >= 0) body.reminders = { useDefault: false, overrides: [{ method: "popup", minutes: Math.min(Math.round(patch.notifyMinutesBefore), 40320) }] };
     if (patch.start !== undefined || patch.end !== undefined) {
       const cur = await this.getEvent(id);
       const start = patch.start ?? cur.start;

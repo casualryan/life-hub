@@ -69,7 +69,7 @@ export const api = {
   appsList: () => call<OpenAppInfo[]>("apps:list"),
   appsActivate: (pid: number) => call<void>("apps:activate", pid),
   tasks: (includeDone = false) => call<Task[]>("tasks:list", includeDone),
-  taskAdd: (input: TaskInput) => call<Task>("tasks:add", input),
+  taskAdd: (input: TaskInput) => call<Task | null>("tasks:add", input),
   taskUpdate: (id: number, patch: TaskInput) => call<Task>("tasks:update", id, patch),
   taskRemove: (id: number) => call<void>("tasks:remove", id),
   calStatus: () => call<CalStatus>("calendar:status"),

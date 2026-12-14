@@ -39,7 +39,7 @@ export function fakeChat(body) {
     }
     if (data.proposed) return reply(`Here's my plan (${data.steps} steps). It's waiting for your approval; nothing has changed yet.`);
     if (data.saved && data.category === "character") return reply("Saved Frank's sheet and recorded the chapter 7 level-up. He went from **level 1 to 3**, gaining +2 Intelligence and +2 Wisdom.");
-    if (data.task) return reply(/Google Calendar is connected/.test(body.instructions ?? "") ? "Booked the dentist for Tuesday at 3:00 PM and set a reminder at 1:00 PM to get lunch." : "Google Calendar isn't connected, so I couldn't book it, but I set a reminder at 1:00 PM on Tuesday to get lunch.");
+    if (data.task || data.on_google_calendar) return reply(/Google Calendar is connected/.test(body.instructions ?? "") ? "Booked the dentist for Tuesday at 3:00 PM and set a reminder at 1:00 PM to get lunch." : "Google Calendar isn't connected, so I couldn't book it, but I set a reminder at 1:00 PM on Tuesday to get lunch.");
     if (data.added) return reply(`Added that to "${data.title}".`);
     if (data.saved) return reply(`Got it. I filed that under "${data.category}".`);
     if (data.results) {

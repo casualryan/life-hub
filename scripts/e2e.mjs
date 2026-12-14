@@ -198,20 +198,28 @@ await box.press("Enter");
 await page.getByText("Booked the dentist for Tuesday at 3:00 PM").waitFor();
 // The month grid shows it on next Tuesday; picking that day shows the details.
 const tuesday = page.getByRole("gridcell").filter({ hasText: "Dentist" });
-await tuesday.filter({ hasText: "3pm" }).filter({ hasText: "Get lunch before the dentist" }).waitFor();
+await tuesday.filter({ hasText: "3pm" }).filter({ hasText: "1pm" }).filter({ hasText: "Get lunch before the dentist" }).waitFor();
 assert.match(await tuesday.getAttribute("aria-label"), /^Tuesday/);
 await tuesday.click();
 const agenda = page.getByRole("region", { name: "Selected day" });
 await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).filter({ hasText: "3:00 PM" }).waitFor();
-await agenda.locator(".agenda-item").filter({ hasText: "Get lunch before the dentist" }).waitFor();
-await tasksPanel.getByText(/Reminder Tue, .* 1:00 PM/).waitFor();
-assert.equal(mock.state.google.events.length, 1);
+await agenda.locator(".agenda-item.event").filter({ hasText: "Get lunch before the dentist" }).filter({ hasText: "1:00 PM" }).filter({ hasText: "Reminder" }).waitFor();
+// Both are on Google Calendar; the to-do list only keeps things without a date.
+assert.deepEqual(mock.state.google.events.map((e) => e.summary).sort(), ["Dentist", "Get lunch before the dentist"]);
+assert.equal(await tasksPanel.getByText("Get lunch before the dentist").count(), 0);
+await tasksPanel.getByText("Anything with a date goes on your Google Calendar").waitFor();
+// Typing into the box with a day picked adds to that day on Google.
+await page.getByLabel("Add a task").fill("Pick up dry cleaning");
+await page.getByLabel("Add a task").press("Enter");
+await agenda.locator(".agenda-item.event").filter({ hasText: "Pick up dry cleaning" }).filter({ hasText: "All day" }).waitFor();
+assert.equal(mock.state.google.events.length, 3);
 await shot("18-calendar.png");
 await tasksPanel.getByLabel("Done: Buy stamps").click(); // finished tasks leave the list
 await page.waitForFunction(() => !document.querySelector(".cal-side").textContent.includes("Buy stamps"));
 await page.locator(".action").filter({ hasText: "Added to calendar: Dentist" }).last().getByRole("button", { name: "Undo" }).click();
-await page.waitForFunction(() => !document.querySelector(".month").textContent.includes("Dentist"));
-assert.equal(mock.state.google.events.length, 0, "undo removes the event from Google");
+await page.waitForFunction(() => !document.querySelector(".month").textContent.includes("3pm"));
+assert.equal(mock.state.google.events.some((e) => e.summary === "Dentist"), false, "undo removes the event from Google");
+mock.state.google.events.length = 0;
 
 // The other way to connect: a robot account that the calendar is shared with.
 await page.getByRole("button", { name: "Settings" }).click();
@@ -232,9 +240,9 @@ await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 await box.fill("dentist tuesday at 3, remind me 2 hours before to get lunch");
 await box.press("Enter");
 await page.getByRole("gridcell").filter({ hasText: "3pm" }).click();
-await page.getByRole("region", { name: "Selected day" }).locator(".agenda-item.event").filter({ hasText: "Dentist" }).click();
+await page.getByRole("region", { name: "Selected day" }).locator(".agenda-item.event").filter({ hasText: "3:00 PM" }).click();
 await page.getByRole("button", { name: "Delete event" }).waitFor();
-assert.equal(mock.state.google.events.length, 1);
+assert.equal(mock.state.google.events.length, 2);
 await shot("20-month.png");
 
 // Files: browse, preview, search, pin.
