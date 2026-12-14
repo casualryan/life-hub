@@ -100,6 +100,12 @@ export interface Briefing {
   pendingSuggestions: number;
 }
 
+export interface BackupStatus {
+  folder: string;
+  count: number;
+  latest: string | null;
+}
+
 export interface Settings {
   baseUrl: string;
   model: string;

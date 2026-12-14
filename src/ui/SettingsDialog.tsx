@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, type Settings } from "./api.ts";
+import { useEffect, useState } from "react";
+import { api, type BackupStatus, type Settings } from "./api.ts";
 import { friendly } from "./util.ts";
 
 export function SettingsDialog({ settings, onClose, onSaved }: { settings: Settings; onClose: () => void; onSaved: (s: Settings) => void }) {
@@ -9,6 +9,23 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [backupNote, setBackupNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api.backupStatus().then(setBackup);
+  }, []);
+
+  const backupAct = async (fn: () => Promise<string | void>) => {
+    setBackupNote(null);
+    try {
+      const text = await fn();
+      if (text) setBackupNote({ ok: true, text });
+    } catch (e) {
+      setBackupNote({ ok: false, text: `That didn't work: ${(e as Error).message}` });
+    }
+    setBackup(await api.backupStatus());
+  };
 
   const save = async (thenTest: boolean) => {
     setBusy(true);
@@ -54,6 +71,26 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
         <div className="row">
           <button className="primary" disabled={busy} onClick={() => save(false)}>Save</button>
           <button className="ghost" disabled={busy} onClick={() => save(true)}>{busy ? "Working…" : "Save and test connection"}</button>
+        </div>
+
+        <h3>Backup</h3>
+        <p className="hint">
+          Life Hub copies its whole database here once a day and keeps the last 30 days. Choose a folder inside OneDrive or Google Drive to keep copies off this computer.
+        </p>
+        {backup && (
+          <div className="backup-info">
+            <div className="path">{backup.folder}</div>
+            <div className="date">{backup.latest ? `${backup.count} ${backup.count === 1 ? "backup" : "backups"} · latest ${backup.latest}` : "No backups yet"}</div>
+          </div>
+        )}
+        {backupNote && <div className={backupNote.ok ? "note ok" : "error"} role="status">{backupNote.text}</div>}
+        <div className="row wrap">
+          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupNow(); return "Backed up."; })}>Back up now</button>
+          <button className="ghost outlined" onClick={() => backupAct(async () => { const r = await api.backupExport(); return `Exported ${r.count} ${r.count === 1 ? "memory" : "memories"} as text files to “${r.folder}”.`; })}>Export as text files</button>
+          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupChoose(); })}>Change folder</button>
+          <button className="ghost outlined" onClick={() => backupAct(async () => { await api.backupOpen(); })}>Open folder</button>
+        </div>
+        <div className="row end">
           <div className="spacer" />
           <button className="ghost" onClick={onClose}>Close</button>
         </div>

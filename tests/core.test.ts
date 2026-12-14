@@ -5,6 +5,10 @@ import { Assistant } from "../src/core/assistant.ts";
 import { Changes } from "../src/core/changes.ts";
 import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
+import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../src/core/backup.ts";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, type ChatModel, type LlmMessage } from "../src/core/llm.ts";
 // @ts-ignore - plain JS helper
 import { fakeEmbedding, startMockLlm } from "../scripts/mock-llm.mjs";
@@ -408,6 +412,52 @@ describe("briefing", () => {
     const b = buildBriefing(m, 0);
     expect(b).toMatchObject({ total: 0, recent: [], revisit: [], projects: [] });
     expect(await briefingNote(db, b, { complete: async () => { throw new Error("should not be called"); } })).toBe("");
+  });
+});
+
+describe("backup and export", () => {
+  it("writes a restorable daily copy and keeps only the newest 30", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lh-backup-"));
+    const m = new Memory(db);
+    await m.saveItem({ category: "idea", title: "Keep me", content: "important" });
+    const day = (n: number) => new Date(2026, 0, n, 12);
+    expect(backedUpToday(dir, day(1))).toBe(false);
+    const first = backupDatabase(db, dir, day(1));
+    expect(backedUpToday(dir, day(1))).toBe(true);
+    await m.saveItem({ category: "idea", title: "Later", content: "added after the first backup" });
+    backupDatabase(db, dir, day(1)); // same day replaces
+    expect(listBackups(dir)).toEqual(["lifehub-2026-01-01.db"]);
+    const restored = new Memory(openDb(first));
+    expect(restored.listItems().map((i) => i.title).sort()).toEqual(["Keep me", "Later"]);
+    expect((await restored.search("important")).length).toBe(1); // search index came along
+
+    writeFileSync(join(dir, "notes.txt"), "mine"); // unrelated files are never touched
+    for (let n = 2; n <= 35; n++) backupDatabase(db, dir, day(n));
+    const kept = listBackups(dir);
+    expect(kept).toHaveLength(30);
+    expect(kept[0]).toBe("lifehub-2026-01-06.db");
+    expect(kept.at(-1)).toBe("lifehub-2026-02-04.db");
+    expect(readdirSync(dir)).toContain("notes.txt");
+  });
+
+  it("exports every memory as a readable text file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lh-export-"));
+    const m = new Memory(db);
+    const e = await m.logEntry("fox idea: hit by car, gets powers");
+    const fox = await m.saveItem({ category: "Story Idea", title: 'Super fox: "Ember"?', content: "A fox gets superpowers", tags: ["fox"], entryId: e.id });
+    await m.addNote(fox.id, "She can melt asphalt");
+    const proj = await m.saveItem({ category: "project", title: "Fox novel", content: "" });
+    m.link(fox.id, proj.id);
+    const out = exportMarkdown(m, dir, new Date(2026, 0, 2, 9, 5));
+    expect(out).toMatchObject({ count: 2 });
+    expect(out.folder.endsWith("Export 2026-01-02 0905")).toBe(true);
+    expect(readdirSync(out.folder).sort()).toEqual(["project", "story idea"]);
+    const file = readdirSync(join(out.folder, "story idea"))[0];
+    expect(file).toBe(`Super fox Ember (${fox.id}).md`); // characters Windows forbids are removed
+    const text = readFileSync(join(out.folder, "story idea", file), "utf8");
+    for (const part of ['# Super fox: "Ember"?', "- Tags: fox", "- Connected to: Fox novel (project)", "A fox gets superpowers", "She can melt asphalt", "> fox idea: hit by car, gets powers"]) {
+      expect(text).toContain(part);
+    }
   });
 });
 

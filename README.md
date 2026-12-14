@@ -22,13 +22,14 @@ Installing a newer release over an older one keeps all your data.
 - **Today.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
 - **Rich formatting.** Petunia can lay out stats, comparisons and lists as tables and bullet points, in her replies and in stored memories.
 - **Answer buttons.** When a request is ambiguous, Petunia asks and offers the likely answers as buttons, plus Custom to type your own.
+- **Backup.** A full copy of the database is saved once a day to `Documents\\Life Hub Backups` (changeable in Settings), keeping the last 30 days. Settings also has "Export as text files", which writes every memory as a readable file.
 - **Keys:** F11 toggles full screen.
 
-Not built yet: tasks, Google Calendar, dictation, quick capture, more background agents, file explorer, backup.
+Not built yet: tasks, Google Calendar, dictation, quick capture, more background agents, file explorer.
 
 ## Where your data lives
 
-One file: `%APPDATA%\Life Hub\lifehub.db`. Back it up by copying it. The API key is stored in it encrypted with your Windows account.
+One file: `%APPDATA%\Life Hub\lifehub.db`. To restore a backup, close Life Hub and copy a backup file over it, renamed to `lifehub.db`. The API key is stored in it encrypted with your Windows account.
 
 Text you send in chat, plus memories the assistant looks up, are sent to the model service you configure. Nothing else leaves the computer.
 

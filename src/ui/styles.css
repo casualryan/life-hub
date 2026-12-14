@@ -1,7 +1,7 @@
 :root {
   --bg: #0f1115; --panel: #161920; --panel-2: #1c2029; --line: #272c38;
   --text: #e6e8ee; --dim: #8b93a5; --accent: #7c9cff; --accent-ink: #0c1230; --danger: #ff8f8f; --ok: #7fd6a0;
-  font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; color: var(--text);
+  color-scheme: dark; font-family: "Segoe UI", system-ui, sans-serif; font-size: 15px; color: var(--text);
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; background: var(--bg); }
@@ -142,3 +142,10 @@ div.card-body:not(.rich) { white-space: pre-wrap; }
 .option.custom:hover { background: var(--panel-2); color: var(--text); }
 .option-input { flex: 1 1 180px; border-radius: 99px; padding: 7px 14px; }
 .rich p { white-space: pre-line; }
+.dialog { max-height: 92vh; overflow-y: auto; }
+.dialog h3 { margin: 24px 0 6px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 16px; }
+.backup-info { background: var(--bg); border-radius: 8px; padding: 10px 12px; }
+.backup-info .path { overflow-wrap: anywhere; margin-bottom: 3px; }
+.row.wrap { flex-wrap: wrap; }
+.row.end { margin-top: 18px; }
+.ghost.outlined { border: 1px solid var(--line); color: var(--text); }

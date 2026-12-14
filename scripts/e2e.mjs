@@ -2,7 +2,7 @@
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
 import { _electron as electron } from "playwright-core";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -13,8 +13,9 @@ const sheet = (level, int, wis) => `- Overview -\nName: Francis Parker King\nLev
 const FRANK = `In chapter 7 of my story, Frank leveled up from 1 to 3 after a big fight. Here are the stat changes:\n\n${sheet(1, 5, 2)}\n\nNEW\n\n${sheet(3, 7, 4)}`;
 const mock = await startMockLlm();
 const dataDir = mkdtempSync(join(tmpdir(), "lifehub-e2e-"));
+const backupDir = join(dataDir, "backups");
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -144,6 +145,19 @@ page = await app.firstWindow();
 await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
 await page.getByText("Here's what I have").waitFor();
 assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reopen once configured");
+
+// Backup and export from Settings.
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByText("No backups yet").waitFor();
+await page.getByRole("button", { name: "Back up now" }).click();
+await page.getByText("Backed up.").waitFor();
+await page.getByText(/1 backup · latest \d{4}-\d{2}-\d{2}/).waitFor();
+assert.equal(readdirSync(backupDir).filter((f) => f.endsWith(".db")).length, 1);
+await page.getByRole("button", { name: "Export as text files" }).click();
+await page.getByText(/Exported \d+ memories as text files/).waitFor();
+assert.ok(readdirSync(backupDir).some((f) => f.startsWith("Export ")), "export folder should exist");
+await shot("10-backup.png");
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
 
 // A dead model service: the words are still kept and the error is readable.
 await page.getByRole("button", { name: "Settings" }).click();

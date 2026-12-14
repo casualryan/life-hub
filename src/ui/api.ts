@@ -1,4 +1,4 @@
-import type { Action, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
+import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
 declare global {
   interface Window {
@@ -27,6 +27,11 @@ export const api = {
   tidyRun: () => call<number>("tidy:run"),
   tidyAccept: (id: number) => call<void>("tidy:accept", id),
   tidyDismiss: (id: number) => call<void>("tidy:dismiss", id),
+  backupStatus: () => call<BackupStatus>("backup:status"),
+  backupNow: () => call<BackupStatus>("backup:now"),
+  backupExport: () => call<{ folder: string; count: number }>("backup:export"),
+  backupOpen: () => call<string>("backup:open"),
+  backupChoose: () => call<BackupStatus>("backup:choose"),
   briefing: () => call<Briefing>("briefing:get"),
   briefingNote: () => call<string>("briefing:note"),
   update: (id: number, patch: Partial<Pick<Item, "category" | "title" | "content" | "tags">>) => call<Item>("memory:update", id, patch),
@@ -37,5 +42,5 @@ export const api = {
   win: (action: "minimize" | "toggleFullscreen" | "close") => call<void>(`window:${action}`),
 };
 
-export type { Action, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext };
+export type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext };
 export const PROJECT = "project";

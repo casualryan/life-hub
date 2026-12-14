@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
@@ -8,7 +8,8 @@ import { OpenAICompatibleEmbedder, OpenAIResponsesModel } from "../core/llm.ts";
 import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
-import { PROJECT_CATEGORY, type Settings, type UiContext } from "../core/types.ts";
+import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../core/backup.ts";
+import { PROJECT_CATEGORY, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-6-luna";
@@ -69,6 +70,25 @@ const changes = new Changes(db, memory);
 const assistant = new Assistant(db, memory, changes, getModel);
 const tidy = new Tidy(db, memory, changes, getModel);
 
+/** Where backups and exports go. Pointing it inside a cloud-synced folder gives off-computer copies. */
+function backupDir(): string {
+  return process.env.LIFEHUB_BACKUP_DIR ?? (kvGet(db, "backupDir") || join(app.getPath("documents"), "Life Hub Backups"));
+}
+
+function backupStatus(): BackupStatus {
+  const files = listBackups(backupDir());
+  return { folder: backupDir(), count: files.length, latest: files.at(-1)?.slice(8, 18) ?? null };
+}
+
+/** One automatic backup per day, taken the first time the app is open that day. */
+function backupIfDue(): void {
+  try {
+    if (!backedUpToday(backupDir())) backupDatabase(db, backupDir());
+  } catch {
+    // Folder unavailable (e.g. a disconnected drive): try again at the next check.
+  }
+}
+
 const TIDY_INTERVAL_HOURS = 20;
 let tidyRunning = false;
 
@@ -116,6 +136,19 @@ const handlers: Record<string, Handler> = {
   },
   "tidy:accept": (id: number) => tidy.accept(Number(id)),
   "tidy:dismiss": (id: number) => tidy.dismiss(Number(id)),
+  "backup:status": () => backupStatus(),
+  "backup:now": () => {
+    backupDatabase(db, backupDir());
+    return backupStatus();
+  },
+  "backup:export": () => exportMarkdown(memory, backupDir()),
+  "backup:open": () => shell.openPath(backupDir()),
+  "backup:choose": async () => {
+    const win = BrowserWindow.getFocusedWindow();
+    const res = win ? await dialog.showOpenDialog(win, { title: "Choose a folder for backups", properties: ["openDirectory", "createDirectory"] }) : null;
+    if (res && !res.canceled && res.filePaths[0]) kvSet(db, "backupDir", res.filePaths[0]);
+    return backupStatus();
+  },
   "briefing:get": () => buildBriefing(memory, tidy.pendingCount()),
   "briefing:note": () => briefingNote(db, buildBriefing(memory, tidy.pendingCount()), getModel()),
   "memory:update": (id: number, patch) => memory.updateItem(Number(id), patch),
@@ -191,7 +224,11 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     void memory.backfillEmbeddings();
     setTimeout(() => void tidyIfDue(), 60_000);
-    setInterval(() => void tidyIfDue(), 3600_000);
+    setTimeout(backupIfDue, 30_000);
+    setInterval(() => {
+      void tidyIfDue();
+      backupIfDue();
+    }, 3600_000);
   });
   app.on("window-all-closed", () => app.quit());
 }
