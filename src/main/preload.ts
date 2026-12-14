@@ -9,6 +9,7 @@ const CHANNELS = [
   "plan:get", "plan:approve", "plan:cancel", "plan:undo",
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
   "dictation:transcribe", "apps:list", "apps:activate",
+  "focus:state", "focus:saveProject", "focus:removeProject", "focus:chooseApp", "focus:start", "focus:stop",
   "tasks:list", "tasks:add", "tasks:update", "tasks:remove",
   "calendar:status", "calendar:setClient", "calendar:connect", "calendar:chooseKey", "calendar:connectService", "calendar:disconnect", "calendar:events", "calendar:deleteEvent", "calendar:open",
   "update:check", "update:install",
@@ -16,7 +17,7 @@ const CHANNELS = [
   "window:minimize", "window:toggleFullscreen", "window:close",
 ];
 
-const EVENTS = ["data:changed", "capture:shown", "update:progress", "reminder"];
+const EVENTS = ["data:changed", "capture:shown", "update:progress", "reminder", "focus:changed", "focus:done"];
 
 contextBridge.exposeInMainWorld("lifehub", {
   invoke: (channel: string, ...args: unknown[]) => {

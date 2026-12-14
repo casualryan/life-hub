@@ -8,6 +8,7 @@ export type Change =
   | { kind: "edited"; itemId: number; before: { category: string; title: string; content: string; tags: string[] } }
   | { kind: "linked"; a: number; b: number }
   | { kind: "unlinked"; a: number; b: number; label: string }
+  | { kind: "removed"; itemIds: number[] }
   | { kind: "custom"; handler: string; data: any }
   | { kind: "merged"; keepId: number; mergedIds: number[]; noteIds: number[]; linkPairs: [number, number][] };
 
@@ -54,6 +55,9 @@ export class Changes {
         break;
       case "unlinked":
         m.link(c.a, c.b, c.label);
+        break;
+      case "removed":
+        for (const itemId of c.itemIds) m.setArchived(itemId, false);
         break;
       case "custom": {
         const undo = this.handlers.get(c.handler);

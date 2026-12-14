@@ -110,6 +110,11 @@ export const TOOLS: ToolSpec[] = [
       required: ["id"],
     },
   },
+  {
+    name: "remove_memories",
+    description: "Remove one or more memories (including projects) when the user asks to delete, remove or forget them. They are archived, not destroyed: they vanish from memory and search, and the user can bring them back with Undo. Find ids with search_memory or list_memories first. Removing a project does not remove the memories linked to it unless you list them too.",
+    parameters: { type: "object", properties: { ids: { type: "array", items: { type: "integer" }, description: "Ids of the memories to remove." } }, required: ["ids"] },
+  },
 ];
 
 /** What the assistant needs in order to work with files. Absent in setups without file access. */
@@ -180,6 +185,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     "- Every memory must stand on its own. Write titles, content and additions so they make complete sense to someone who never saw this conversation, months from now. Never use words that lean on the chat (\"separate\", \"the other one\", \"this one\", \"as discussed\", \"the new idea\"); if a relationship to another memory matters, name that memory outright (\"Not part of the rock-powered superhero story\") or leave it out. Never put remarks meant for the user inside a memory (explanations of your choices, placeholders you invented, offers of help); those belong in your reply.",
     "- When the user answers a question you asked, act on their earlier message with the answer applied. The substance to save is in the earlier message; the answer only settles the open point and usually should not appear in the memory at all.",
     "- You only see the current conversation, which restarts after a quiet spell or when the user starts a new chat. Anything older exists only in memory: search it rather than assuming you remember.",
+    "- When the user asks to delete, remove or forget memories or projects, do it with remove_memories (it is undoable, so no need to refuse or ask twice). If it is unclear which ones they mean, ask with ask_user or list what you found first. When they say \"all my story ideas\" or similar, use list_memories to get every matching id rather than only the ones you happen to see.",
     "- Only create a new memory when the subject is genuinely new. Reuse existing categories and tags so related things stay together.",
     "- When the user asks about anything they told you before (\"what was that fox idea?\"), answer from the related memories below if they clearly contain it; otherwise call search_memory, trying different wording if the first search misses. Give the full memory, including later additions. If nothing relevant is found, say so; never guess or fill in details.",
     "- Small talk and questions that are not about the user's own information need no tools.",
@@ -435,6 +441,18 @@ export class Assistant {
           changeId: this.changes.record(summary, { kind: "edited", itemId: item.id, before: { category: before.category, title: before.title, content: before.content, tags: before.tags } }),
         });
         return { updated: true, id: item.id };
+      }
+      case "remove_memories": {
+        const ids: number[] = [...new Set<number>((Array.isArray(args.ids) ? args.ids : []).map(Number))];
+        const items = ids.map((id) => this.memory.getItem(id));
+        const missing = ids.filter((_, i) => !items[i] || items[i]!.archived);
+        if (!ids.length) throw new Error("ids is required");
+        if (missing.length) throw new Error(`No memory with id ${missing.join(", ")}. Nothing was removed; check the ids with list_memories.`);
+        for (const id of ids) this.memory.setArchived(id, true);
+        const titles = items.map((i) => i!.title);
+        const summary = ids.length === 1 ? `Removed: ${titles[0]}` : `Removed ${ids.length} memories: ${titles.join(", ")}`.slice(0, 300);
+        actions.push({ type: "archived", summary, changeId: this.changes.record(summary, { kind: "removed", itemIds: ids }) });
+        return { removed: ids.length, titles, note: "Archived; the user can undo this." };
       }
       default:
         throw new Error(`Unknown tool ${name}`);

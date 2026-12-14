@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
+import { FocusView } from "./Focus.tsx";
 import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
 import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
-const TABS = ["home", "memory", "files", "calendar", "apps"] as const;
+const TABS = ["home", "memory", "files", "calendar", "apps", "focus"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps" };
+const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps", focus: "Focus" };
 
 /** What the Memory tab is showing. */
 type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "tidy" };
@@ -188,6 +189,7 @@ export function App() {
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
           {tab === "files" && <FilesView onContext={onFileContext} version={version} />}
           {tab === "calendar" && <CalendarView version={version} onChanged={refresh} onOpenSettings={() => setShowSettingsAt("calendar")} />}
+          {tab === "focus" && <FocusView />}
           {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
         </main>
 

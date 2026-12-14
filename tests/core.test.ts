@@ -13,6 +13,7 @@ import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/upd
 import { activateApp, activateScript, listOpenApps, parseWindowList } from "../src/core/apps.ts";
 import { transcribe } from "../src/core/llm.ts";
 import { Tasks } from "../src/core/tasks.ts";
+import { appLabel, cleanMinutes, Focus, planFocusWindows } from "../src/core/focus.ts";
 import { GoogleCalendar } from "../src/core/google.ts";
 import { plannerPrompt, registerPlannerUndo, runPlannerTool } from "../src/core/planner.ts";
 import { FilePlans } from "../src/core/fileops.ts";
@@ -476,6 +477,58 @@ describe("files", () => {
   });
 });
 
+describe("focus sessions", () => {
+  const scr = (id: number, x: number, primary = false) => ({ id, primary, bounds: { x, y: 0, width: 1920, height: 1080 }, workArea: { x, y: 0, width: 1920, height: 1040 } });
+
+  it("covers every screen but the main one, with the timer on the first of them", () => {
+    const plan = planFocusWindows([scr(3, 3840), scr(1, 0, true), scr(2, 1920)]);
+    expect(plan.map((p) => [p.screenId, p.kind, p.timer])).toEqual([[2, "cover", true], [3, "cover", false]]);
+    expect(plan[0].bounds).toEqual({ x: 1920, y: 0, width: 1920, height: 1080 }); // the whole screen, taskbar included
+    expect(plan.some((p) => p.screenId === 1)).toBe(false);
+    // A screen to the left of the main one is covered too.
+    expect(planFocusWindows([scr(1, 0, true), scr(2, -1920)]).map((p) => [p.screenId, p.timer])).toEqual([[2, true]]);
+  });
+
+  it("floats a small timer in the corner when there is only one screen", () => {
+    const [pill, ...rest] = planFocusWindows([scr(1, 0, true)]);
+    expect(rest).toEqual([]);
+    expect(pill).toMatchObject({ kind: "pill", timer: true });
+    expect(pill.bounds.x + pill.bounds.width).toBeLessThan(1920);
+    expect(pill.bounds.y + pill.bounds.height).toBeLessThan(1040); // clear of the taskbar
+    expect(pill.bounds.width).toBeLessThan(300);
+  });
+
+  it("keeps the project list and a log of sessions", () => {
+    const focus = new Focus(db);
+    const novel = focus.saveProject({ name: " Fox novel ", appPath: "C:\\Program Files\\Scrivener3\\Scrivener.exe", minutes: 45 });
+    focus.saveProject({ name: "admin" });
+    expect(focus.projects().map((p) => [p.name, p.minutes])).toEqual([["admin", 25], ["Fox novel", 45]]);
+    expect(appLabel(novel.appPath)).toBe("Scrivener");
+    expect(appLabel("C:\\Users\\me\\Start Menu\\Scrivener 3.lnk")).toBe("Scrivener 3");
+    expect(focus.saveProject({ id: novel.id, appPath: null }).appPath).toBeNull();
+    expect(focus.saveProject({ id: novel.id, minutes: 9999 }).minutes).toBe(480);
+    expect(() => focus.saveProject({ name: "  " })).toThrow("name");
+    expect(cleanMinutes("abc")).toBe(25);
+    expect(cleanMinutes(0)).toBe(25);
+
+    const t0 = new Date(Date.now() - 3600_000);
+    const done = focus.startSession("Fox novel", 30, t0);
+    focus.endSession(done.id, true, new Date(t0.getTime() + 30 * 60_000));
+    const cut = focus.startSession("admin", 25, new Date(t0.getTime() + 40 * 60_000));
+    focus.endSession(cut.id, false, new Date(t0.getTime() + 50 * 60_000));
+    expect(focus.recent().map((s) => [s.project, s.completed])).toEqual([["admin", false], ["Fox novel", true]]);
+    expect(focus.minutesSince(new Date(Date.now() - 7 * 86_400_000))).toBe(40); // 30 finished + 10 before stopping
+    expect(focus.endSession(done.id, false).completed).toBe(true); // an ended session cannot be re-ended
+
+    // A session cut off by a crash is closed out when the app next starts.
+    focus.startSession("Fox novel", 30);
+    expect(new Focus(db).recent()[0]).toMatchObject({ project: "Fox novel", completed: false });
+    focus.removeProject(novel.id);
+    expect(focus.projects().map((p) => p.name)).toEqual(["admin"]);
+    expect(focus.recent()).toHaveLength(3); // history survives removing the project
+  });
+});
+
 describe("tasks and reminders", () => {
   it("keeps tasks in order, rings each reminder once, and rings again when it is moved", () => {
     const tasks = new Tasks(db);
@@ -764,6 +817,30 @@ describe("conversations", () => {
     await a.handle("idea: a lighthouse made of glass");
     const glass = m.listItems({}).find((i) => i.title === "Glass lighthouse")!;
     expect(m.getEntry(glass.entry_id!)!.text).toBe("idea: a lighthouse made of glass");
+  });
+
+  it("removes memories when asked, all or nothing, and brings them back on undo", async () => {
+    const m = new Memory(db);
+    const changes = new Changes(db, m);
+    const a1 = await m.saveItem({ category: "story idea", title: "Rock hero", content: "A guy finds a rock." });
+    const a2 = await m.saveItem({ category: "project", title: "Rock-powered superhero story", content: "" });
+    const keep = await m.saveItem({ category: "idea", title: "Glass lighthouse", content: "Keep me." });
+    const replies = [
+      { content: "", toolCalls: [{ id: "1", name: "remove_memories", arguments: JSON.stringify({ ids: [a1.id, 9999] }) }] }, // one wrong id
+      { content: "", toolCalls: [{ id: "2", name: "remove_memories", arguments: JSON.stringify({ ids: [a1.id, a2.id] }) }] },
+      { content: "Removed both.", toolCalls: [] },
+    ];
+    const seen: LlmMessage[][] = [];
+    const a = new Assistant(db, m, changes, () => ({ complete: async (msgs, tools) => { seen.push(structuredClone(msgs)); expect(tools.map((t) => t.name)).toContain("remove_memories"); return replies.shift()!; } }));
+    const out = await a.handle("delete my story ideas and projects");
+    expect((seen[1].at(-1) as any).content).toContain("Nothing was removed");
+    expect(m.listItems({}).map((i) => i.title)).toEqual(["Glass lighthouse"]);
+    expect((await m.search("rock")).filter((h) => h.kind === "item")).toEqual([]);
+    const chip = out.assistant.actions.find((x) => x.changeId)!;
+    expect(chip.summary).toBe("Removed 2 memories: Rock hero, Rock-powered superhero story");
+    await changes.undo(chip.changeId!);
+    expect(m.listItems({}).map((i) => i.title).sort()).toEqual(["Glass lighthouse", "Rock hero", "Rock-powered superhero story"]);
+    expect(keep.id).toBeGreaterThan(0);
   });
 
   it("tells the model that memories must stand alone", async () => {

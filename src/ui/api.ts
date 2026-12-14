@@ -8,6 +8,9 @@ import type { Task, TaskInput } from "../core/tasks.ts";
 import type { CalEvent } from "../core/google.ts";
 export type { CalEvent, Task, TaskInput };
 export interface CalStatus { connected: boolean; mode: "service" | "signin" | null; serviceEmail: string; calendarId: string; clientId: string; hasSecret: boolean }
+import type { FocusProject, FocusSession } from "../core/focus.ts";
+export type { FocusProject, FocusSession };
+export interface FocusState { running: { project: string; endsAt: number; minutes: number; opened: string | null } | null; projects: FocusProject[]; recent: FocusSession[]; weekMinutes: number }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -15,7 +18,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -68,6 +71,12 @@ export const api = {
   transcribe: (audio: Uint8Array, mimeType: string) => call<string>("dictation:transcribe", audio, mimeType),
   appsList: () => call<OpenAppInfo[]>("apps:list"),
   appsActivate: (pid: number) => call<void>("apps:activate", pid),
+  focus: () => call<FocusState>("focus:state"),
+  focusSave: (p: { id?: number; name?: string; appPath?: string | null; minutes?: number }) => call<FocusState>("focus:saveProject", p),
+  focusRemove: (id: number) => call<FocusState>("focus:removeProject", id),
+  focusChooseApp: () => call<string | null>("focus:chooseApp"),
+  focusStart: (projectId: number, minutes: number) => call<FocusState>("focus:start", { projectId, minutes }),
+  focusStop: () => call<FocusState>("focus:stop"),
   tasks: (includeDone = false) => call<Task[]>("tasks:list", includeDone),
   taskAdd: (input: TaskInput) => call<Task | null>("tasks:add", input),
   taskUpdate: (id: number, patch: TaskInput) => call<Task>("tasks:update", id, patch),

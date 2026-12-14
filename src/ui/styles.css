@@ -358,3 +358,41 @@ body.capture-body { background: #0e1426; }
 .dialog .connect-card { border: 0; background: none; padding: 0; margin: 0; }
 .dialog .connect-title { font-size: 22px; margin-bottom: 6px; }
 @media (max-width: 1250px) { .page.calendar { grid-template-columns: minmax(0, 1fr) 280px; } }
+
+/* Focus tab */
+.page.focus { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
+.focus-main h1 { margin: 0; font-family: var(--display); font-size: 28px; }
+.focus-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+.focus-project { display: flex; align-items: stretch; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.focus-project.selected { border-color: var(--accent); background: var(--accent-soft); }
+.focus-project.add { padding: 16px; color: var(--accent); justify-content: center; align-items: center; border-style: dashed; }
+.focus-pick { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 14px 6px 14px 16px; text-align: left; }
+.focus-name { font-family: var(--display); font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+.focus-sub { font-size: 12.5px; color: var(--dim); }
+.focus-add, .focus-app { margin-top: 12px; padding: 14px 16px; background: var(--well); border-radius: 14px; }
+.focus-add { display: grid; gap: 12px; }
+.focus-app .hint, .focus-add .hint { overflow-wrap: anywhere; }
+.focus-lengths { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.option.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.focus-custom { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; font-size: 13.5px; color: var(--dim); }
+.focus-custom input { width: 76px; color: var(--text); font-size: 15px; }
+.focus-go { margin-top: 24px; }
+.primary.big { padding: 13px 22px; font-size: 16px; }
+.focus-total { font-family: var(--display); font-size: 26px; font-weight: 600; margin-bottom: 6px; }
+.focus-session { padding: 9px 10px; background: var(--well); border-radius: 10px; }
+.focus-running { text-align: center; padding-top: 12vh; }
+.focus-running h1 { font-family: var(--display); font-size: 30px; margin: 14px 0 0; }
+.focus-clock { font-family: var(--display); font-size: 112px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -2px; margin: 6px 0 10px; color: var(--accent); }
+
+/* Focus session windows */
+body.focus-body { background: #05070f; overflow: hidden; }
+.focus-window { position: fixed; inset: 0; background: #05070f; user-select: none; }
+.focus-window.cover { background: radial-gradient(120% 90% at 85% 100%, rgba(134, 227, 211, 0.07), transparent 55%), #05070f; }
+.focus-corner { position: absolute; right: 28px; bottom: 26px; display: flex; align-items: center; gap: 18px; padding: 12px 16px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 14px; background: rgba(14, 20, 38, 0.7); }
+.focus-corner-time { font-family: var(--display); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); line-height: 1.1; }
+.focus-corner-name { font-size: 11.5px; color: var(--dim); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-abort { font-size: 11.5px; padding: 5px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14); color: var(--dim); }
+.focus-abort:hover { color: var(--danger); border-color: rgba(255, 163, 163, 0.5); }
+.focus-window.pill { -webkit-app-region: drag; }
+.focus-window.pill .focus-corner { position: static; height: 100%; box-sizing: border-box; justify-content: space-between; border-radius: 0; padding: 8px 14px; }
+.focus-window.pill .focus-abort { -webkit-app-region: no-drag; }

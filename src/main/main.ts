@@ -1,5 +1,6 @@
 import { Notification, session } from "electron";
 import { Tasks } from "../core/tasks.ts";
+import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../core/focus.ts";
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
@@ -187,6 +188,102 @@ function showCalendarNotifications() {
     mainWindow?.webContents.send("reminder", e.title);
   }
   if (changed) kvSet(db, "notifiedEvents", JSON.stringify(seen.slice(-200)));
+}
+
+// ---- focus sessions ------------------------------------------------------------
+
+const focus = new Focus(db);
+/** How long one "minute" lasts; the automated test shortens it. */
+const FOCUS_MINUTE_MS = Number(process.env.LIFEHUB_FOCUS_MINUTE_MS) || 60_000;
+let focusRun: { session: FocusSession; endsAt: number; timer: NodeJS.Timeout; windows: BrowserWindow[]; ending: boolean; opened: string | null } | null = null;
+
+const focusState = () => ({
+  running: focusRun && !focusRun.ending ? { project: focusRun.session.project, endsAt: focusRun.endsAt, minutes: focusRun.session.planned_minutes, opened: focusRun.opened } : null,
+  projects: focus.projects(),
+  recent: focus.recent(),
+  weekMinutes: focus.minutesSince(new Date(Date.now() - 7 * 86_400_000)),
+});
+const focusChanged = () => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send("focus:changed");
+};
+
+function openFocusWindows(): BrowserWindow[] {
+  const primary = screen.getPrimaryDisplay().id;
+  const plans = planFocusWindows(screen.getAllDisplays().map((d) => ({ id: d.id, primary: d.id === primary, bounds: d.bounds, workArea: d.workArea })));
+  return plans.map((plan) => {
+    const w = new BrowserWindow({
+      ...plan.bounds,
+      show: false, frame: false, resizable: false, movable: plan.kind === "pill", minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, hasShadow: false, backgroundColor: "#05070f", title: "Focus",
+      webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, autoplayPolicy: "no-user-gesture-required" },
+    });
+    w.setAlwaysOnTop(true, "screen-saver"); // above the taskbar on that screen
+    w.setBounds(plan.bounds);
+    w.loadFile(join(__dirname, "..", "dist", "index.html"), { hash: `focus-${plan.kind}${plan.timer ? "-timer" : ""}` });
+    w.webContents.on("will-navigate", (e) => e.preventDefault());
+    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    w.once("ready-to-show", () => w.showInactive()); // appear without taking the keyboard away from the user's work
+    return w;
+  });
+}
+
+function closeFocusWindows(windows: BrowserWindow[], fadeMs: number) {
+  const live = () => windows.filter((w) => !w.isDestroyed());
+  if (!fadeMs) return void live().forEach((w) => w.destroy());
+  const started = Date.now();
+  const step = setInterval(() => {
+    const left = 1 - (Date.now() - started) / fadeMs;
+    if (left <= 0) {
+      clearInterval(step);
+      live().forEach((w) => w.destroy());
+    } else live().forEach((w) => w.setOpacity(left));
+  }, 40);
+}
+
+async function startFocus(input: { projectId: number; minutes?: number }) {
+  if (focusRun) throw new Error("A focus session is already running.");
+  const project = focus.getProject(Number(input.projectId));
+  if (!project) throw new Error("Pick a project to focus on.");
+  const minutes = cleanMinutes(input.minutes, project.minutes);
+  let opened: string | null = null;
+  if (project.appPath) {
+    if (process.env.LIFEHUB_FOCUS_MINUTE_MS) opened = project.appPath; // automated test: note it, launch nothing
+    else {
+      const problem = await shell.openPath(project.appPath);
+      if (problem) throw new Error(`Couldn't open ${project.appPath}: ${problem}. Choose the program again on the Focus tab.`);
+      opened = project.appPath;
+      mainWindow?.minimize(); // get out of the way so the program has the main screen
+    }
+  }
+  const session = focus.startSession(project.name, minutes);
+  focusRun = { session, endsAt: Date.now() + minutes * FOCUS_MINUTE_MS, timer: setTimeout(() => endFocus(true), minutes * FOCUS_MINUTE_MS), windows: openFocusWindows(), ending: false, opened };
+  focusChanged();
+  return focusState();
+}
+
+/** Ends the session. When the time ran out: chime, then fade. When stopped by hand: gone at once. */
+function endFocus(completed: boolean) {
+  const run = focusRun;
+  if (!run || run.ending) return focusState();
+  clearTimeout(run.timer);
+  run.ending = true;
+  focus.endSession(run.session.id, completed);
+  const done = () => {
+    if (focusRun === run) focusRun = null;
+    focusChanged();
+  };
+  if (!completed) {
+    closeFocusWindows(run.windows, 0);
+    done();
+  } else {
+    // The chime plays in the timer window for about five seconds; the screens fade as it ends.
+    // The main screen is left exactly as it is: nothing of Life Hub comes to the front.
+    for (const w of run.windows) if (!w.isDestroyed()) w.webContents.send("focus:done");
+    focusChanged();
+    setTimeout(() => closeFocusWindows(run.windows, 2500), FOCUS_MINUTE_MS < 60_000 ? 600 : 4500);
+    setTimeout(done, FOCUS_MINUTE_MS < 60_000 ? 1200 : 7200);
+  }
+  return focusState();
 }
 
 function showReminders() {
@@ -402,6 +499,26 @@ const handlers: Record<string, Handler> = {
     if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
     await activateApp(Number(pid));
   },
+  "focus:state": () => focusState(),
+  "focus:saveProject": (input) => {
+    focus.saveProject(input ?? {});
+    return focusState();
+  },
+  "focus:removeProject": (id: number) => {
+    focus.removeProject(Number(id));
+    return focusState();
+  },
+  "focus:chooseApp": async () => {
+    if (process.env.LIFEHUB_FOCUS_APP) return process.env.LIFEHUB_FOCUS_APP;
+    const picked = await dialog.showOpenDialog({
+      title: "Choose the program to open", properties: ["openFile"],
+      defaultPath: process.platform === "win32" ? join(process.env.APPDATA ?? app.getPath("home"), "Microsoft", "Windows", "Start Menu", "Programs") : undefined,
+      filters: [{ name: "Programs and shortcuts", extensions: ["exe", "lnk", "url", "bat", "cmd"] }, { name: "Any file", extensions: ["*"] }],
+    });
+    return picked.canceled ? null : (picked.filePaths[0] ?? null);
+  },
+  "focus:start": (input) => startFocus(input ?? {}),
+  "focus:stop": () => endFocus(false),
   "tasks:list": (includeDone?: boolean) => tasks.list({ includeDone: !!includeDone }),
   "tasks:add": async (input) => {
     // A dated item goes on Google Calendar when it is connected; undated ones stay on the to-do list.
@@ -622,6 +739,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", showMain);
   app.on("will-quit", () => globalShortcut.unregisterAll());
+  app.on("before-quit", () => {
+    if (focusRun && !focusRun.ending) focus.endSession(focusRun.session.id, false);
+  });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     // The app's own pages may use the microphone (for dictation) and nothing else.

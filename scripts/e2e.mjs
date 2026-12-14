@@ -30,7 +30,7 @@ const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "ke
 writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
 mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -310,6 +310,40 @@ const lastAsk = mock.requests.filter((r) => r.url === "/v1/responses").at(-1).bo
 assert.deepEqual(lastAsk.map((i) => i.content), ["hello again"], "a new chat must not carry earlier messages");
 assert.ok(await page.locator(".msg").count() > 4, "earlier messages are still shown");
 await shot("17-newchat.png");
+
+// Focus timer. (A "minute" lasts 1.5 seconds in this test, and there is one screen, so the timer floats in a corner.)
+await tab("Focus");
+await page.getByRole("button", { name: "+ Add a project" }).click();
+await page.getByLabel("Name").fill("Fox novel");
+await page.getByRole("button", { name: "Choose program" }).click();
+await page.getByText("Opens Scrivener", { exact: true }).waitFor();
+await page.getByRole("button", { name: "Add", exact: true }).click();
+await page.getByRole("radio", { name: /Fox novel/ }).click();
+await page.getByText("Opens Scrivener when you start").waitFor();
+await page.getByLabel("Minutes").fill("2");
+await shot("21-focus.png");
+const timerOpens = app.waitForEvent("window");
+await page.getByRole("button", { name: "Start 2 min on Fox novel" }).click();
+const timerWin = await timerOpens;
+await timerWin.getByRole("timer").filter({ hasText: /^0:0\d$/ }).waitFor();
+await timerWin.getByText("Fox novel").waitFor();
+await page.getByRole("timer", { name: "Time left" }).waitFor();
+assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.getTitle() === "Focus").map((w) => [w.isAlwaysOnTop(), w.getBounds().width < 300]))).join(), "true,true");
+if (shots) await timerWin.screenshot({ path: join(shots, "22-focus-timer.png") });
+// Time runs out: it says Done, fades away by itself, and the session is logged as completed.
+await timerWin.getByRole("timer").filter({ hasText: "Done" }).waitFor();
+await timerWin.waitForEvent("close");
+const log = page.getByRole("complementary", { name: "Focus history" });
+await log.getByText("2 min · completed").waitFor();
+// Abort from the little window ends it at once.
+const timerOpens2 = app.waitForEvent("window");
+await page.getByRole("radio", { name: /Fox novel/ }).click();
+await page.getByLabel("Minutes").fill("60");
+await page.getByRole("button", { name: "Start 1 h on Fox novel" }).click();
+const timerWin2 = await timerOpens2;
+await timerWin2.getByRole("button", { name: "Abort" }).click();
+await log.getByText(/stopped after 1 min of 1 h/).waitFor();
+assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.getTitle() === "Focus").length), 0);
 
 // Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
 await box.fill("Note:");
