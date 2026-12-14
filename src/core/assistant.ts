@@ -9,6 +9,19 @@ const HISTORY_MESSAGES = 20;
 
 export const TOOLS: ToolSpec[] = [
   {
+    name: "ask_user",
+    description:
+      "Ask the user one short clarifying question and offer the likely answers as buttons. Use it when a request is ambiguous in a way that matters (6am or 6pm? which of two memories?). This ends your turn; the user's answer arrives as their next message. The app adds a 'Custom' button itself.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The question, one sentence." },
+        options: { type: "array", items: { type: "string" }, description: "Two to four short answers, each a few words at most." },
+      },
+      required: ["question", "options"],
+    },
+  },
+  {
     name: "save_memory",
     description:
       "File something worth keeping (an idea, goal, fact about the user, preference, plan, person, reference...) as an organized memory. The user's exact words are linked automatically.",
@@ -110,6 +123,8 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     "- Only create a new memory when the subject is genuinely new. Reuse existing categories and tags so related things stay together.",
     "- When the user asks about anything they told you before (\"what was that fox idea?\"), answer from the related memories below if they clearly contain it; otherwise call search_memory, trying different wording if the first search misses. Give the full memory, including later additions. If nothing relevant is found, say so; never guess or fill in details.",
     "- Small talk and questions that are not about the user's own information need no tools.",
+    "- If a request is ambiguous in a way that changes what you would do, call ask_user with the likely answers instead of guessing. Do not ask when a sensible reading is obvious.",
+    "- Replies and memory content are displayed as Markdown. Use a table for stats, comparisons and before/after changes, and lists for several parallel points; keep simple things as plain sentences. When recording a change to something with stats, show old and new values side by side and call out what changed.",
     "- Reply briefly and plainly, and say what you saved, added, or connected. The user can undo any change with one click, so act rather than ask when the intent is clear.",
     "- Calendar, tasks and files are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead.",
     "",
@@ -155,14 +170,17 @@ export class Assistant {
     const rows = this.db.prepare("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id").all(limit) as any[];
     return rows.map((r) => ({
       ...r,
+      options: JSON.parse(r.options),
       actions: (JSON.parse(r.actions) as Action[]).map((a) => (a.changeId ? { ...a, undone: this.changes.isUndone(a.changeId) } : a)),
     }));
   }
 
-  private store(role: "user" | "assistant", content: string, actions: Action[] = []): ChatMessage {
+  private store(role: "user" | "assistant", content: string, actions: Action[] = [], options: string[] = []): ChatMessage {
     const created_at = new Date().toISOString();
-    const res = this.db.prepare("INSERT INTO messages(created_at, role, content, actions) VALUES(?, ?, ?, ?)").run(created_at, role, content, JSON.stringify(actions));
-    return { id: Number(res.lastInsertRowid), created_at, role, content, actions };
+    const res = this.db
+      .prepare("INSERT INTO messages(created_at, role, content, actions, options) VALUES(?, ?, ?, ?, ?)")
+      .run(created_at, role, content, JSON.stringify(actions), JSON.stringify(options));
+    return { id: Number(res.lastInsertRowid), created_at, role, content, actions, options };
   }
 
   /**
@@ -191,14 +209,28 @@ export class Assistant {
         return { user, assistant };
       }
       messages.push({ role: "assistant", content: out.content, toolCalls: out.toolCalls, raw: out.raw });
+      let question: { text: string; options: string[] } | null = null;
       for (const call of out.toolCalls) {
         let result: unknown;
         try {
-          result = await this.runTool(call.name, JSON.parse(call.arguments || "{}"), entry.id, actions);
+          const args = JSON.parse(call.arguments || "{}");
+          if (call.name === "ask_user") {
+            const options = (Array.isArray(args.options) ? args.options : []).map((o: unknown) => String(o).trim()).filter(Boolean).slice(0, 5);
+            if (!args.question || options.length < 2) throw new Error("ask_user needs a question and at least two options");
+            question = { text: String(args.question).trim(), options };
+            result = { asked: true };
+          } else {
+            result = await this.runTool(call.name, args, entry.id, actions);
+          }
         } catch (e) {
           result = { error: String((e as Error).message ?? e) };
         }
         messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(result) });
+      }
+      if (question) {
+        // The question ends the turn; the user's choice comes back as their next message.
+        const text = [out.content.trim(), question.text].filter(Boolean).join("\n\n");
+        return { user, assistant: this.store("assistant", text, actions, question.options) };
       }
     }
     const assistant = this.store("assistant", "I stopped because that was taking too many steps. What I did so far is listed below.", actions);

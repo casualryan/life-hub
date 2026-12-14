@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, PROJECT, type Entry, type Item, type LinkedItem, type SearchHit } from "./api.ts";
 import { fmtDate, fmtTime } from "./util.ts";
+import { Rich } from "./Rich.tsx";
 
 export const asRow = (i: Item): SearchHit => ({ kind: "item", id: i.id, created_at: i.created_at, title: i.title, content: i.content, category: i.category, tags: i.tags, notes: i.notes, score: 0 });
 
@@ -27,7 +28,7 @@ export function Cards({ rows, selectedId, onSelect, version, onChanged, onOpenIt
             <button key={"i" + r.id} className="card" onClick={() => (r.category === PROJECT ? onOpenItem(r.id) : onSelect(r.id))}>
               <div className="card-head"><span className="pill">{r.category}</span><span className="date">{fmtDate(r.created_at)}</span></div>
               <div className="card-title">{r.title}</div>
-              <div className="card-body">{r.content}</div>
+              <Rich className="card-body" text={r.content} />
               {r.notes.length > 0 && <div className="more">+ {r.notes.length} added later</div>}
               {r.tags.length > 0 && <div className="tags">{r.tags.map((t) => <span key={t}>#{t}</span>)}</div>}
             </button>
@@ -103,13 +104,13 @@ export function Detail({ id, version, onClose, onChanged, onOpenItem, onArchived
         <>
           <div className="card-head"><span className="pill">{item.category}</span><span className="date">{fmtDate(item.created_at)}</span></div>
           <div className={"card-title" + (onClose ? "" : " big")}>{item.title}</div>
-          {item.content && <div className="card-body full">{item.content}</div>}
+          {item.content && <Rich className="card-body full" text={item.content} />}
           {item.tags.length > 0 && <div className="tags">{item.tags.map((t) => <span key={t}>#{t}</span>)}</div>}
           {item.notes.length > 0 && (
             <div className="notes">
               <div className="section-label">Added later</div>
               {item.notes.map((n) => (
-                <div key={n.id} className="note-row"><span className="date">{fmtDate(n.created_at)}</span><span>{n.text}</span></div>
+                <div key={n.id} className="note-row"><span className="date">{fmtDate(n.created_at)}</span><Rich text={n.text} /></div>
               ))}
             </div>
           )}

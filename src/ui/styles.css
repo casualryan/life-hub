@@ -49,8 +49,9 @@ button.card:hover { border-color: #3a4358; background: var(--panel-2); }
 .pill.muted { color: var(--dim); background: var(--panel-2); }
 .date { font-size: 12.5px; color: var(--dim); }
 .card-title { font-weight: 600; margin-bottom: 5px; }
-.card-body { color: #b9c0cf; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.card-body.full { display: block; }
+.card-body { color: #b9c0cf; line-height: 1.45; max-height: 6.2em; overflow: hidden; overflow-wrap: anywhere; }
+.card-body.full { max-height: none; }
+div.card-body:not(.rich) { white-space: pre-wrap; }
 .tags { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: var(--dim); }
 .original { margin: 14px 0 4px; padding: 10px 12px; background: var(--bg); border-radius: 8px; color: #b9c0cf; line-height: 1.45; white-space: pre-wrap; }
 .original .section-label { padding: 0 0 6px; }
@@ -67,7 +68,8 @@ button.card:hover { border-color: #3a4358; background: var(--panel-2); }
 .messages .error { margin-top: 0; }
 .msg { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
 .msg.user { align-items: flex-end; }
-.bubble { max-width: 92%; padding: 9px 13px; border-radius: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); }
+.bubble { max-width: 92%; padding: 9px 13px; border-radius: 14px; line-height: 1.45; overflow-wrap: anywhere; background: var(--panel-2); }
+.msg.user .bubble { white-space: pre-wrap; }
 .msg.user .bubble { background: var(--accent); color: var(--accent-ink); }
 .thinking { color: var(--dim); }
 .action { font-size: 12.5px; color: var(--dim); padding: 2px 6px; display: flex; gap: 10px; align-items: baseline; }
@@ -87,7 +89,7 @@ button.card:hover { border-color: #3a4358; background: var(--panel-2); }
 .more { margin-top: 8px; font-size: 12.5px; color: var(--accent); }
 .notes { margin-top: 14px; }
 .notes .section-label { padding: 0 0 6px; }
-.note-row { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); color: #b9c0cf; line-height: 1.45; white-space: pre-wrap; }
+.note-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); color: #b9c0cf; line-height: 1.45; }
 .section-label.gap { margin-top: 18px; }
 .cat.plain { text-transform: none; }
 .cat.add { color: var(--accent); text-transform: none; }
@@ -111,3 +113,27 @@ button.card:hover { border-color: #3a4358; background: var(--panel-2); }
 .reason { margin-top: 10px; font-size: 13.5px; color: var(--dim); font-style: italic; }
 .row.top { margin-top: 0; }
 .row.top .card-title { margin: 0; }
+.rich > :first-child { margin-top: 0; }
+.rich > :last-child { margin-bottom: 0; }
+.rich p, .rich ul, .rich ol { margin: 0 0 0.6em; }
+.rich ul, .rich ol { padding-left: 1.3em; }
+.rich li { margin: 0.15em 0; }
+.rich h1, .rich h2, .rich h3, .rich h4 { margin: 0.9em 0 0.4em; font-size: 1em; font-weight: 650; color: var(--text); text-transform: none; letter-spacing: 0; }
+.rich h1 { font-size: 1.15em; }
+.rich strong { color: var(--text); font-weight: 650; }
+.rich code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 0.92em; }
+.rich a { color: var(--accent); }
+.rich hr { border: 0; border-top: 1px solid var(--line); margin: 0.8em 0; }
+.rich blockquote { margin: 0 0 0.6em; padding-left: 12px; border-left: 3px solid var(--line); color: var(--dim); }
+.table-wrap { overflow-x: auto; margin: 0.2em 0 0.7em; }
+.rich table { border-collapse: collapse; font-size: 0.95em; font-variant-numeric: tabular-nums; }
+.rich th, .rich td { padding: 5px 14px 5px 0; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.rich th { color: var(--dim); font-weight: 600; font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.5px; }
+.rich tr:last-child td { border-bottom: 0; }
+.options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; max-width: 100%; }
+.option { padding: 7px 16px; border: 1px solid var(--accent); color: var(--accent); border-radius: 99px; font-weight: 600; }
+.option:hover { background: var(--accent); color: var(--accent-ink); }
+.option.custom { border-color: var(--line); color: var(--dim); font-weight: 400; }
+.option.custom:hover { background: var(--panel-2); color: var(--text); }
+.option-input { flex: 1 1 180px; border-radius: 99px; padding: 7px 14px; }
+.rich p { white-space: pre-line; }

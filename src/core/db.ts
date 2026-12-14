@@ -94,7 +94,14 @@ export function openDb(path: string): Db {
       value TEXT NOT NULL
     );
   `);
+  migrate(db);
   return db;
+}
+
+/** Brings a database made by an older version up to the current shape. */
+export function migrate(db: Db): void {
+  const messageColumns = (db.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map((c) => c.name);
+  if (!messageColumns.includes("options")) db.exec("ALTER TABLE messages ADD COLUMN options TEXT NOT NULL DEFAULT '[]'");
 }
 
 export function kvGet(db: Db, key: string): string | undefined {

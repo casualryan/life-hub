@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { openDb, type Db } from "../src/core/db.ts";
+import { migrate, openDb, type Db } from "../src/core/db.ts";
 import { Memory, ftsQuery, type Embedder } from "../src/core/memory.ts";
 import { Assistant } from "../src/core/assistant.ts";
 import { Changes } from "../src/core/changes.ts";
@@ -14,6 +14,7 @@ const fakeEmbedder: Embedder = {
   embed: async (texts) => texts.map((t) => Float32Array.from(fakeEmbedding(t) as number[])),
 };
 
+const model0: ChatModel = { complete: async () => ({ content: "", toolCalls: [] }) };
 let db: Db;
 beforeEach(() => {
   db = openDb(":memory:");
@@ -154,6 +155,44 @@ describe("assistant", () => {
     const a = new Assistant(db, m, new Changes(db, m), () => ({ complete: async () => { throw new Error("no network"); } }));
     await expect(a.handle("remember the gate code 4411")).rejects.toThrow("no network");
     expect((await m.search("gate code"))[0].content).toBe("remember the gate code 4411");
+  });
+
+  it("asks a question with answer buttons, and carries the answer into the next turn", async () => {
+    const m = new Memory(db);
+    const model = scripted([
+      () => ({ content: "", toolCalls: [{ id: "1", name: "ask_user", arguments: JSON.stringify({ question: "Did you want 6am or 6pm?", options: ["6am", " 6pm ", ""] }) }] }),
+      (msgs) => ({ content: msgs.map((x) => x.content).join(" / "), toolCalls: [] }),
+    ]);
+    const a = new Assistant(db, m, new Changes(db, m), () => model);
+    const asked = await a.handle("remind me to take medicine at 6 tomorrow");
+    expect(asked.assistant).toMatchObject({ content: "Did you want 6am or 6pm?", options: ["6am", "6pm"] });
+    expect(model.seen).toHaveLength(1); // the question ended the turn
+    const answered = await a.handle("6pm");
+    expect(answered.assistant.content).toContain("take medicine at 6 tomorrow / Did you want 6am or 6pm? / 6pm");
+    expect(a.history().map((h) => h.options.length)).toEqual([0, 2, 0, 0]);
+  });
+
+  it("rejects a question without real choices and lets the model recover", async () => {
+    const m = new Memory(db);
+    const model = scripted([
+      () => ({ content: "", toolCalls: [{ id: "1", name: "ask_user", arguments: '{"question": "Which?", "options": ["only one"]}' }] }),
+      (msgs) => ({ content: (msgs.at(-1) as any).content, toolCalls: [] }),
+    ]);
+    const out = await new Assistant(db, m, new Changes(db, m), () => model).handle("hmm");
+    expect(out.assistant.content).toContain("at least two options");
+    expect(out.assistant.options).toEqual([]);
+  });
+
+  it("opens a database made before answer buttons existed", () => {
+    const old = openDb(":memory:");
+    old.exec("ALTER TABLE messages DROP COLUMN options");
+    old.exec("INSERT INTO messages(created_at, role, content) VALUES('2026-01-01T00:00:00Z', 'assistant', 'hi')");
+    // Re-running the migration step against the old shape must restore the column and keep the row.
+    const cols = () => (old.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map((c) => c.name);
+    expect(cols()).not.toContain("options");
+    migrate(old);
+    expect(cols()).toContain("options");
+    expect(new Assistant(old, new Memory(old), new Changes(old, new Memory(old)), () => model0).history()[0]).toMatchObject({ content: "hi", options: [] });
   });
 
   it("reports tool errors back to the model instead of crashing", async () => {
@@ -387,7 +426,7 @@ describe("over the wire", () => {
     expect(recalled.assistant.content).toContain("teleported to mars");
     expect(mock.requests.every((r: any) => r.auth === "Bearer test-key")).toBe(true);
     const reqs = mock.requests.filter((r: any) => r.url === "/v1/responses").map((r: any) => r.body);
-    expect(reqs[0].tools[0]).toMatchObject({ type: "function", name: "save_memory", strict: false });
+    expect(reqs[0].tools.find((t: any) => t.name === "save_memory")).toMatchObject({ type: "function", strict: false });
     expect(reqs[0].instructions).toContain("Life Hub");
     // The second step replays the model's own items (reasoning included) before the tool result.
     expect(reqs[1].input.slice(-3).map((i: any) => i.type)).toEqual(["reasoning", "function_call", "function_call_output"]);

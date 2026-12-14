@@ -65,6 +65,8 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   actions: Action[];
+  /** Quick replies offered with a question from the assistant. */
+  options: string[];
 }
 
 /** What the user is currently looking at, so the assistant can "see" the app. */

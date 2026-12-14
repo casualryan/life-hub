@@ -20,6 +20,8 @@ Installing a newer release over an older one keeps all your data.
 - **Undo.** Every change Petunia makes has an Undo button under her reply.
 - **Tidy-up.** About once a day while the app is open, Petunia reviews your memories and proposes merges, better categories and missing connections. Nothing changes until you accept, and accepted changes can be undone.
 - **Today.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
+- **Rich formatting.** Petunia can lay out stats, comparisons and lists as tables and bullet points, in her replies and in stored memories.
+- **Answer buttons.** When a request is ambiguous, Petunia asks and offers the likely answers as buttons, plus Custom to type your own.
 - **Keys:** F11 toggles full screen.
 
 Not built yet: tasks, Google Calendar, dictation, quick capture, more background agents, file explorer, backup.

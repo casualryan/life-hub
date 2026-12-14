@@ -9,10 +9,12 @@ import assert from "node:assert/strict";
 import { startMockLlm } from "./mock-llm.mjs";
 
 const shots = process.argv[2];
+const sheet = (level, int, wis) => `- Overview -\nName: Francis Parker King\nLevel: ${level}\nLifeforce: Health - Full\nResource: Mana - Full\nClass: Occultist (Rank - 0)\nSpecialization: None\nAffinity: None\n- Stats -\nStrength: 5\nAgility: 6\nStamina: 5\nEndurance: 5\nIntelligence: ${int}\nWisdom: ${wis}`;
+const FRANK = `In chapter 7 of my story, Frank leveled up from 1 to 3 after a big fight. Here are the stat changes:\n\n${sheet(1, 5, 2)}\n\nNEW\n\n${sheet(3, 7, 4)}`;
 const mock = await startMockLlm();
 const dataDir = mkdtempSync(join(tmpdir(), "lifehub-e2e-"));
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu"], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -95,6 +97,32 @@ await page.locator(".suggestion").getByRole("button", { name: "Undo" }).click();
 await page.locator(".suggestion").getByText("Undone").waitFor();
 await page.locator(".sidebar").getByText("Everything").click();
 await page.locator(".main .card").nth(2).waitFor();
+
+// A question from Petunia comes with answer buttons; Custom opens a field.
+await box.fill("Remind me to take medicine at 6 tomorrow");
+await box.press("Enter");
+await page.getByText("Did you want 6am or 6pm?").waitFor();
+await shot("8-options.png");
+await page.getByRole("button", { name: "Custom" }).click();
+await page.getByLabel("Custom answer").fill("noon actually");
+await page.getByLabel("Custom answer").press("Enter");
+await page.getByText("Understood: noon actually.").waitFor();
+assert.equal(await page.locator(".options").count(), 0, "buttons belong to the latest question only");
+await box.fill("Remind me to call mom at 9");
+await box.press("Enter");
+await page.getByRole("button", { name: "9pm" }).click();
+await page.getByText("Understood: 9pm.").waitFor();
+
+// Rich formatting: a pasted stat block is stored and shown as tables.
+await box.fill(FRANK);
+await box.press("Enter");
+await page.locator(".chat .rich strong").filter({ hasText: "level 1 to 3" }).waitFor();
+await page.locator(".action .link").filter({ hasText: "Francis Parker King" }).click();
+await page.locator(".card.open table").nth(1).waitFor();
+assert.equal(await page.locator(".card.open table").first().locator("tr").count(), 4);
+await shot("9-rich.png");
+await page.locator(".card.open").getByRole("button", { name: "Archive" }).click(); // keep later steps' counts unchanged
+await page.locator(".card.open").waitFor({ state: "detached" });
 
 // Today: Petunia's note plus the day's picks.
 await page.locator(".sidebar").getByText("Today").click();

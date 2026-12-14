@@ -27,6 +27,8 @@ export function fakeChat(body) {
   const last = msgs[msgs.length - 1];
   if (last.role === "tool") {
     const data = JSON.parse(last.content);
+    if (data.asked) return reply("");
+    if (data.saved && data.category === "character") return reply("Saved Frank's sheet and recorded the chapter 7 level-up. He went from **level 1 to 3**, gaining +2 Intelligence and +2 Wisdom.");
     if (data.added) return reply(`Added that to "${data.title}".`);
     if (data.saved) return reply(`Got it. I filed that under "${data.category}".`);
     if (data.results) {
@@ -47,6 +49,34 @@ export function fakeChat(body) {
       ...call("propose_merge", { keep_id: ideas[0], merge_ids: ideas.slice(1), reason: "These look like the same idea." }),
       ...call("propose_link", { id: ideas[0], other_id: ideas[0], reason: "nonsense the app must ignore" }),
     ]);
+  }
+  if (/remind/i.test(text) && /\bat \d+\b/.test(text)) {
+    const hour = /\bat (\d+)\b/.exec(text)[1];
+    return reply("", call("ask_user", { question: `Did you want ${hour}am or ${hour}pm?`, options: [`${hour}am`, `${hour}pm`] }));
+  }
+  if (/^\d+(am|pm)$/.test(text) || /^noon/.test(text)) return reply(`Understood: ${text}. Reminders aren't connected yet, so I can't schedule it.`);
+  if (/- Stats -/.test(text)) {
+    return reply("", call("save_memory", {
+      category: "character", title: "Francis Parker King (Frank)", tags: ["frank", "occultist", "stats"],
+      content: [
+        "**Class:** Occultist (Rank 0) · **Specialization:** None · **Affinity:** None",
+        "**Lifeforce:** Health, full · **Resource:** Mana, full",
+        "",
+        "### Chapter 7 level-up (after a big fight)",
+        "",
+        "| Stat | Before | After | Change |",
+        "|---|---|---|---|",
+        "| Level | 1 | **3** | +2 |",
+        "| Intelligence | 5 | **7** | +2 |",
+        "| Wisdom | 2 | **4** | +2 |",
+        "",
+        "### Current stats",
+        "",
+        "| Strength | Agility | Stamina | Endurance | Intelligence | Wisdom |",
+        "|---|---|---|---|---|---|",
+        "| 5 | 6 | 5 | 5 | 7 | 4 |",
+      ].join("\n"),
+    }));
   }
   const openProject = /They have this project open \(id (\d+)\)/.exec(instructions)?.[1];
   const relatedId = /"id":(\d+),"type":"memory"/.exec(body.instructions ?? "")?.[1];

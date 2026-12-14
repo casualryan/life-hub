@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Action, type ChatMessage, type UiContext } from "./api.ts";
 import { friendly } from "./util.ts";
+import { Rich } from "./Rich.tsx";
 
 interface Props {
   ui: UiContext;
@@ -15,6 +16,7 @@ export function Chat(props: Props) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [custom, setCustom] = useState<string | null>(null); // the "Custom" answer field, when open
   const bottom = useRef<HTMLDivElement>(null);
 
   // Reloaded whenever data changes, so "undone" marks stay accurate.
@@ -25,10 +27,11 @@ export function Chat(props: Props) {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending, error]);
 
-  const send = async () => {
-    const t = text.trim();
+  const send = async (quick?: string) => {
+    const t = (quick ?? text).trim();
     if (!t || pending) return;
-    setText("");
+    if (quick === undefined) setText("");
+    setCustom(null);
     setError(null);
     setPending(t);
     try {
@@ -62,9 +65,23 @@ export function Chat(props: Props) {
             <br /><br />Try: “I have a story idea about…” or “What was my idea about…?”
           </div>
         )}
-        {messages.map((m) => (
+        {messages.map((m, index) => (
           <div key={m.id} className={"msg " + m.role}>
-            <div className="bubble">{m.content}</div>
+            {m.role === "assistant" ? <Rich className="bubble" text={m.content} /> : <div className="bubble">{m.content}</div>}
+            {m.options.length > 0 && index === messages.length - 1 && !pending && (
+              <div className="options">
+                {m.options.map((o) => <button key={o} className="option" onClick={() => send(o)}>{o}</button>)}
+                {custom === null ? (
+                  <button className="option custom" onClick={() => setCustom("")}>Custom</button>
+                ) : (
+                  <input
+                    className="option-input" autoFocus aria-label="Custom answer" placeholder="Type your answer, then Enter" value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") void send(custom); if (e.key === "Escape") setCustom(null); }}
+                  />
+                )}
+              </div>
+            )}
             {m.actions.map((a, i) => (
               <div key={i} className={"action" + (a.undone ? " undone" : "")}>
                 {a.itemId && !a.undone ? <button className="link" onClick={() => props.onOpenItem(a.itemId!)}>{a.summary}</button> : <span>{a.summary}</span>}
@@ -101,7 +118,7 @@ export function Chat(props: Props) {
           }}
           autoFocus
         />
-        <button className="primary" onClick={send} disabled={!text.trim() || !!pending}>Send</button>
+        <button className="primary" onClick={() => send()} disabled={!text.trim() || !!pending}>Send</button>
       </div>
     </aside>
   );

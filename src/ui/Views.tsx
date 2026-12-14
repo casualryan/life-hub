@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Briefing, type Item, type SearchHit, type Suggestion } from "./api.ts";
 import { asRow, Cards, Detail } from "./Cards.tsx";
 import { fmtDate, fmtTime, friendly } from "./util.ts";
+import { Rich } from "./Rich.tsx";
 
 interface Common {
   version: number;
@@ -35,7 +36,7 @@ export function TodayView({ version, onChanged, onOpenItem, onOpenTidy }: Common
         <>
           <div className="briefing">
             <div className="section-label">From Petunia</div>
-            {note === null ? <span className="thinking">Writing today's note…</span> : note || `You have ${b.total} ${b.total === 1 ? "memory" : "memories"} stored, ${b.addedThisWeek} added this week.`}
+            {note === null ? <span className="thinking">Writing today's note…</span> : <Rich text={note || `You have ${b.total} ${b.total === 1 ? "memory" : "memories"} stored, ${b.addedThisWeek} added this week.`} />}
           </div>
           {b.pendingSuggestions > 0 && (
             <button className="banner" onClick={onOpenTidy}>
