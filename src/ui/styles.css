@@ -238,3 +238,19 @@ div.card-body:not(.rich) { white-space: pre-wrap; }
 .plan-status { margin-top: 10px; font-size: 12.5px; color: var(--dim); }
 .plan.done .plan-status { color: var(--ok); }
 .plan .row { margin-top: 10px; }
+
+/* Settings checkbox */
+.form label.check { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 15px; cursor: pointer; }
+.form label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* Quick capture window */
+body.capture-body { background: #0e1426; }
+.capture { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--accent-line); box-sizing: border-box; }
+.capture-head { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 600; -webkit-app-region: drag; }
+.capture-head button { -webkit-app-region: no-drag; font-size: 12.5px; }
+.capture-head .spacer { flex: 1; }
+.avatar.small { width: 26px; height: 26px; font-size: 13px; }
+.capture textarea { height: 76px; resize: none; font-size: 15px; color: var(--text); }
+.capture-out { flex: 1; min-height: 0; overflow-y: auto; font-size: 14px; line-height: 1.5; }
+.capture-out .dim { color: var(--dim); }
+.capture-reply > :first-child { margin-top: 0; }

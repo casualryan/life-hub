@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
+import { trayIcon } from "./icon.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
@@ -18,6 +19,9 @@ import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type Ui
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const DEFAULT_MODEL = "gpt-6-luna";
 const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
+const DEFAULT_TOGGLE_HOTKEY = "Ctrl+Alt+Space";
+const DEFAULT_CAPTURE_HOTKEY = "Ctrl+Alt+N";
+let hotkeyProblem: string | null = null;
 
 // LIFEHUB_DATA_DIR lets tests (and the curious) run against a throwaway database.
 const dataDir = process.env.LIFEHUB_DATA_DIR ?? app.getPath("userData");
@@ -57,7 +61,13 @@ function config() {
 
 function getSettings(): Settings {
   const c = config();
-  return { baseUrl: c.baseUrl, model: c.model, embeddingModel: c.embeddingModel, hasApiKey: !!c.apiKey };
+  return {
+    baseUrl: c.baseUrl, model: c.model, embeddingModel: c.embeddingModel, hasApiKey: !!c.apiKey,
+    startWithWindows: kvGet(db, "startWithWindows") === "1",
+    toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
+    captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
+    hotkeyProblem,
+  };
 }
 
 function getModel() {
@@ -162,7 +172,19 @@ async function tidyIfDue(): Promise<void> {
 
 type Handler = (...args: any[]) => unknown;
 const handlers: Record<string, Handler> = {
-  "chat:send": (text: string, ui?: UiContext, source?: string) => assistant.handle(String(text), ui, source),
+  "chat:send": (text: string, ui?: UiContext) => assistant.handle(String(text), ui),
+  "capture:send": async (text: string) => {
+    try {
+      return await assistant.handle(String(text), undefined, "capture");
+    } finally {
+      mainWindow?.webContents.send("data:changed");
+    }
+  },
+  "capture:hide": () => captureWindow?.hide(),
+  "capture:openHub": () => {
+    captureWindow?.hide();
+    showMain();
+  },
   "chat:history": () => assistant.history(),
   "memory:list": (opts) => memory.listItems(opts ?? {}),
   "memory:search": async (query: string, opts) => ({ hits: await memory.search(String(query), opts ?? {}), semanticError: memory.lastEmbeddingError }),
@@ -229,6 +251,13 @@ const handlers: Record<string, Handler> = {
     if (typeof s.model === "string") kvSet(db, "model", s.model.trim());
     if (typeof s.embeddingModel === "string") kvSet(db, "embeddingModel", s.embeddingModel.trim());
     if (typeof s.apiKey === "string" && s.apiKey.trim()) writeApiKey(s.apiKey.trim());
+    if (typeof s.toggleHotkey === "string") kvSet(db, "toggleHotkey", s.toggleHotkey.trim());
+    if (typeof s.captureHotkey === "string") kvSet(db, "captureHotkey", s.captureHotkey.trim());
+    if (typeof s.startWithWindows === "boolean") {
+      kvSet(db, "startWithWindows", s.startWithWindows ? "1" : "0");
+      applyLoginItem();
+    }
+    registerHotkeys();
     void memory.backfillEmbeddings();
     return getSettings();
   },
@@ -236,12 +265,10 @@ const handlers: Record<string, Handler> = {
     const out = await getModel().complete([{ role: "user", content: "Reply with the single word: ready" }], []);
     return out.content.trim().slice(0, 200);
   },
-  "window:minimize": () => BrowserWindow.getFocusedWindow()?.minimize(),
-  "window:toggleFullscreen": () => {
-    const w = BrowserWindow.getFocusedWindow();
-    w?.setFullScreen(!w.isFullScreen());
-  },
-  "window:close": () => app.quit(),
+  "window:minimize": () => mainWindow?.minimize(),
+  "window:toggleFullscreen": () => mainWindow?.setFullScreen(!mainWindow.isFullScreen()),
+  // With a tray icon the app keeps running so the shortcuts still work; "Quit" lives in the tray menu.
+  "window:close": () => (tray ? mainWindow?.hide() : app.quit()),
 };
 
 for (const [channel, fn] of Object.entries(handlers)) {
@@ -257,15 +284,110 @@ for (const [channel, fn] of Object.entries(handlers)) {
 
 // ---- window -----------------------------------------------------------------
 
+let mainWindow: BrowserWindow | null = null;
+let captureWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+
+function showMain() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+/** The overlay flip: in front and focused → tuck away; anything else → bring to front. */
+function toggleMain() {
+  if (!mainWindow) return;
+  if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) mainWindow.minimize();
+  else showMain();
+}
+
+function showCapture() {
+  if (!captureWindow) {
+    captureWindow = new BrowserWindow({
+      width: 620,
+      height: 300,
+      show: false,
+      frame: false,
+      resizable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      backgroundColor: "#0e1426",
+      title: "Quick capture",
+      webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false },
+    });
+    captureWindow.loadFile(join(__dirname, "..", "dist", "index.html"), { hash: "capture" });
+    captureWindow.webContents.on("will-navigate", (e) => e.preventDefault());
+    captureWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    captureWindow.on("blur", () => {
+      if (!process.env.LIFEHUB_WINDOWED) captureWindow?.hide();
+    });
+    captureWindow.on("closed", () => (captureWindow = null));
+  }
+  // Appear on whichever screen the mouse is on, in the upper third.
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const [w] = captureWindow.getSize();
+  captureWindow.setPosition(Math.round(area.x + (area.width - w) / 2), Math.round(area.y + area.height * 0.22));
+  captureWindow.show();
+  captureWindow.focus();
+  captureWindow.webContents.send("capture:shown");
+}
+
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  const s = getSettings();
+  const problems: string[] = [];
+  const claim = (keys: string, what: string, fn: () => void) => {
+    if (!keys) return;
+    let ok = false;
+    try {
+      ok = globalShortcut.register(keys.replace(/\s+/g, ""), fn);
+    } catch {
+      ok = false;
+    }
+    if (!ok) problems.push(`“${keys}” (${what}) could not be set. Another program may be using it, or it may be misspelled.`);
+  };
+  if (s.toggleHotkey && s.toggleHotkey.toLowerCase() === s.captureHotkey.toLowerCase()) problems.push("Both shortcuts are the same; only show/hide was set.");
+  claim(s.toggleHotkey, "show or hide Life Hub", toggleMain);
+  if (s.captureHotkey.toLowerCase() !== s.toggleHotkey.toLowerCase()) claim(s.captureHotkey, "quick capture", showCapture);
+  hotkeyProblem = problems.length ? problems.join(" ") : null;
+}
+
+function applyLoginItem() {
+  // Only the installed app registers itself; a development run must not.
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: kvGet(db, "startWithWindows") === "1" });
+}
+
+function createTray() {
+  try {
+    tray = new Tray(trayIcon());
+    tray.setToolTip("Life Hub");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Open Life Hub", click: showMain },
+      { label: "Quick capture", click: showCapture },
+      { type: "separator" },
+      { label: "Quit Life Hub", click: () => app.quit() },
+    ]));
+    tray.on("click", showMain);
+  } catch {
+    tray = null; // no tray on this system: closing the window quits instead
+  }
+}
+
+// Hooks for the automated test, which cannot press system-wide keys.
+app.on("lifehub:toggle" as any, toggleMain);
+app.on("lifehub:capture" as any, showCapture);
+
 function createWindow() {
-  const win = new BrowserWindow({
+  const win = (mainWindow = new BrowserWindow({
     fullscreen: !process.env.LIFEHUB_WINDOWED,
     width: 1440,
     height: 900,
     backgroundColor: "#0a0f1e",
     title: "Life Hub",
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false },
-  });
+  }));
+  win.on("closed", () => (mainWindow = null));
   win.loadFile(join(__dirname, "..", "dist", "index.html"));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
@@ -282,16 +404,14 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    const w = BrowserWindow.getAllWindows()[0];
-    if (w) {
-      if (w.isMinimized()) w.restore();
-      w.focus();
-    }
-  });
+  app.on("second-instance", showMain);
+  app.on("will-quit", () => globalShortcut.unregisterAll());
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     createWindow();
+    createTray();
+    registerHotkeys();
+    applyLoginItem();
     void memory.backfillEmbeddings();
     setTimeout(() => void tidyIfDue(), 60_000);
     setTimeout(backupIfDue, 30_000);

@@ -44,6 +44,8 @@ export function App() {
   }, [version]);
 
   // The tidy-up review runs in the background; pick up its results without a click.
+  useEffect(() => window.lifehub.on("data:changed", refresh), [refresh]); // e.g. something came in through quick capture
+
   useEffect(() => {
     const t = setInterval(refresh, 5 * 60_000);
     return () => clearInterval(t);

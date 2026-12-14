@@ -122,4 +122,12 @@ export interface Settings {
   model: string;
   embeddingModel: string;
   hasApiKey: boolean;
+  /** Open Life Hub when Windows starts. */
+  startWithWindows: boolean;
+  /** Keyboard shortcut that shows or hides Life Hub from anywhere. Empty = off. */
+  toggleHotkey: string;
+  /** Keyboard shortcut that opens the quick-capture box from anywhere. Empty = off. */
+  captureHotkey: string;
+  /** Set when a shortcut could not be claimed (another program has it, or it is misspelled). */
+  hotkeyProblem: string | null;
 }

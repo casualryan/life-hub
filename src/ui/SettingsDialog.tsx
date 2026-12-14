@@ -7,6 +7,15 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
   const [model, setModel] = useState(settings.model);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel);
+  const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
+  const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
+  const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
+  const [overlayNote, setOverlayNote] = useState<{ ok: boolean; text: string } | null>(settings.hotkeyProblem ? { ok: false, text: settings.hotkeyProblem } : null);
+  const saveOverlay = async (patch: Partial<Settings>) => {
+    const s = await api.setSettings(patch);
+    onSaved(s);
+    setOverlayNote(s.hotkeyProblem ? { ok: false, text: s.hotkeyProblem } : { ok: true, text: "Saved." });
+  };
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
@@ -71,6 +80,26 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
         <div className="row">
           <button className="primary" disabled={busy} onClick={() => save(false)}>Save</button>
           <button className="ghost" disabled={busy} onClick={() => save(true)}>{busy ? "Working…" : "Save and test connection"}</button>
+        </div>
+
+        <h3>Overlay</h3>
+        <p className="hint">These shortcuts work from anywhere in Windows, even while another program is in front. Closing the window keeps Life Hub running next to the clock; right-click its icon there to quit.</p>
+        <div className="form">
+          <label className="check">
+            <input type="checkbox" checked={startWithWindows} onChange={(e) => { setStartWithWindows(e.target.checked); void saveOverlay({ startWithWindows: e.target.checked }); }} />
+            Open Life Hub when Windows starts
+          </label>
+          <label>Show or hide Life Hub
+            <input value={toggleHotkey} onChange={(e) => setToggleHotkey(e.target.value)} placeholder="Off" />
+          </label>
+          <label>Quick capture (a small box to tell Petunia something without leaving what you're doing)
+            <input value={captureHotkey} onChange={(e) => setCaptureHotkey(e.target.value)} placeholder="Off" />
+          </label>
+        </div>
+        <p className="hint">Write shortcuts like Ctrl+Alt+Space or Ctrl+Shift+L. Leave a box empty to turn that shortcut off.</p>
+        {overlayNote && <div className={overlayNote.ok ? "note ok" : "error"} role="status">{overlayNote.text}</div>}
+        <div className="row">
+          <button className="ghost outlined" onClick={() => saveOverlay({ toggleHotkey, captureHotkey })}>Save shortcuts</button>
         </div>
 
         <h3>Backup</h3>

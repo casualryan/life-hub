@@ -5,7 +5,10 @@ import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedIt
 
 declare global {
   interface Window {
-    lifehub: { invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }> };
+    lifehub: {
+      invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
+      on(event: "data:changed" | "capture:shown", listener: () => void): () => void;
+    };
   }
 }
 
@@ -17,6 +20,9 @@ async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
 
 export const api = {
   send: (text: string, ui: UiContext) => call<{ user: ChatMessage; assistant: ChatMessage }>("chat:send", text, ui),
+  captureSend: (text: string) => call<{ user: ChatMessage; assistant: ChatMessage }>("capture:send", text),
+  captureHide: () => call<void>("capture:hide"),
+  captureOpenHub: () => call<void>("capture:openHub"),
   history: () => call<ChatMessage[]>("chat:history"),
   list: (category: string | null) => call<Item[]>("memory:list", { category, limit: 300 }),
   search: (query: string, category: string | null) => call<{ hits: SearchHit[]; semanticError: string | null }>("memory:search", query, { category, limit: 30 }),

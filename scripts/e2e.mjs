@@ -199,6 +199,31 @@ await page.getByPlaceholder(/Search everything/).fill("planet");
 await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
 
 // Restart: everything persisted, the key included.
+// Overlay: shortcuts are saved, quick capture reaches Petunia and the main window updates by itself.
+await page.getByRole("button", { name: "Settings" }).click();
+assert.equal(await page.getByLabel("Show or hide Life Hub").inputValue(), "Ctrl+Alt+Space");
+await page.getByLabel("Show or hide Life Hub").fill("Ctrl+Alt+H");
+await page.getByLabel(/^Quick capture/).fill("Ctrl+Alt+H");
+await page.getByRole("button", { name: "Save shortcuts" }).click();
+await page.getByText("Both shortcuts are the same").waitFor();
+await page.getByLabel(/^Quick capture/).fill("Ctrl+Alt+J");
+await page.getByRole("button", { name: "Save shortcuts" }).click();
+await page.locator(".dialog").getByText("Saved.", { exact: true }).waitFor();
+await page.getByLabel("Open Life Hub when Windows starts").check();
+await shot("13-overlay-settings.png");
+await page.locator(".dialog").getByRole("button", { name: "Close", exact: true }).click();
+const captureOpens = app.waitForEvent("window");
+await app.evaluate(({ app }) => { app.emit("lifehub:capture"); });
+const cap = await captureOpens;
+await cap.getByLabel("Quick capture").fill("idea: a lighthouse keeper who collects lost umbrellas");
+await cap.getByLabel("Quick capture").press("Enter");
+await cap.getByText(/I filed that under/).waitFor();
+if (shots) await cap.screenshot({ path: join(shots, "14-capture.png") });
+await page.getByText("a lighthouse keeper who collects lost umbrellas").first().waitFor(); // arrived in the main chat without a click
+await cap.keyboard.press("Escape");
+await cap.waitForTimeout(200);
+assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Quick capture").isVisible()), false, "Esc hides the capture box");
+
 await app.close();
 app = await launch();
 page = await app.firstWindow();

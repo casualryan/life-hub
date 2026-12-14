@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 const CHANNELS = [
-  "chat:send", "chat:history",
+  "chat:send", "chat:history", "capture:send", "capture:hide", "capture:openHub",
   "memory:list", "memory:search", "memory:categories", "memory:get", "memory:update", "memory:archive",
   "memory:linked", "links:remove", "projects:create", "change:undo",
   "tidy:list", "tidy:run", "tidy:accept", "tidy:dismiss", "briefing:get", "briefing:note",
@@ -12,9 +12,18 @@ const CHANNELS = [
   "window:minimize", "window:toggleFullscreen", "window:close",
 ];
 
+const EVENTS = ["data:changed", "capture:shown"];
+
 contextBridge.exposeInMainWorld("lifehub", {
   invoke: (channel: string, ...args: unknown[]) => {
     if (!CHANNELS.includes(channel)) throw new Error(`Unknown channel ${channel}`);
     return ipcRenderer.invoke(channel, ...args);
+  },
+  /** Listen for a notice from the app; returns a function that stops listening. */
+  on: (event: string, listener: () => void) => {
+    if (!EVENTS.includes(event)) throw new Error(`Unknown event ${event}`);
+    const fn = () => listener();
+    ipcRenderer.on(event, fn);
+    return () => ipcRenderer.removeListener(event, fn);
   },
 });
