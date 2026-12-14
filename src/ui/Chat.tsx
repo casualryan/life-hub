@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Action, type ChatMessage, type UiContext } from "./api.ts";
+import { api, type Action, type ChatMessage, type FilePlan, type UiContext } from "./api.ts";
 import { friendly } from "./util.ts";
 import { Rich } from "./Rich.tsx";
 
@@ -85,7 +85,8 @@ export function Chat(props: Props) {
                 )}
               </div>
             )}
-            {m.actions.map((a, i) => (
+            {m.actions.filter((a) => a.planId).map((a) => <PlanCard key={a.planId} id={a.planId!} version={props.version} onChanged={props.onDataChanged} />)}
+            {m.actions.filter((a) => !a.planId).map((a, i) => (
               <div key={i} className={"action" + (a.undone ? " undone" : "")}>
                 {a.itemId && !a.undone ? <button className="link" onClick={() => props.onOpenItem(a.itemId!)}>{a.summary}</button> : <span>{a.summary}</span>}
                 {a.changeId && (a.undone ? <span className="undone-tag">Undone</span> : <button className="undo" onClick={() => undo(a)}>Undo</button>)}
@@ -124,5 +125,69 @@ export function Chat(props: Props) {
         <button className="primary" onClick={() => send()} disabled={!text.trim() || !!pending}>Send</button>
       </div>
     </aside>
+  );
+}
+
+const fileName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const folderOf = (p: string) => p.slice(0, Math.max(0, p.length - fileName(p).length - 1)) || p;
+
+/** A file plan from Petunia: nothing happens until Approve is pressed. */
+function PlanCard({ id, version, onChanged }: { id: number; version: number; onChanged: () => void }) {
+  const [plan, setPlan] = useState<FilePlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.plan(id).then(setPlan);
+  }, [id, version]);
+
+  // The card appears a moment after the message, so bring a waiting plan into view.
+  const el = useRef<HTMLDivElement>(null);
+  const loaded = plan !== null;
+  useEffect(() => {
+    if (plan?.status === "pending") el.current?.scrollIntoView({ block: "end" });
+  }, [loaded]);
+
+  if (!plan) return null;
+  const act = async (fn: (id: number) => Promise<FilePlan>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setPlan(await fn(id));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+    onChanged();
+  };
+  const ran = plan.status === "done" || plan.status === "partial";
+  const status = { pending: "Waiting for your approval", done: "Done", partial: `Stopped after ${plan.completed} of ${plan.operations.length} steps`, cancelled: "Cancelled, nothing was changed", undone: "Undone" }[plan.status];
+
+  return (
+    <div ref={el} className={"plan " + plan.status} aria-label="File plan">
+      <div className="plan-title">{plan.summary}</div>
+      <ol className="plan-steps">
+        {plan.operations.map((op, i) => (
+          <li key={i} className={ran && i >= plan.completed ? "skipped" : ""}>
+            {op.type === "create_folder" && <><b>New folder</b> {fileName(op.path)} <span className="where">in {folderOf(op.path)}</span></>}
+            {op.type === "move" && (folderOf(op.from) === folderOf(op.to)
+              ? <><b>Rename</b> {fileName(op.from)} <span className="where">to</span> {fileName(op.to)}</>
+              : <><b>Move</b> {fileName(op.from)}{fileName(op.from) !== fileName(op.to) && <> <span className="where">as</span> {fileName(op.to)}</>} <span className="where">to {folderOf(op.to)}</span></>)}
+            {op.type === "trash" && <><b>Recycle Bin</b> {fileName(op.path)} <span className="where">from {folderOf(op.path)}</span></>}
+          </li>
+        ))}
+      </ol>
+      <div className="plan-status" role="status">{status}</div>
+      {plan.problem && <div className="error">{plan.problem}</div>}
+      {plan.undoNote && <div className="note">{plan.undoNote}</div>}
+      {error && <div className="error" role="alert">{error}</div>}
+      {plan.status === "pending" && (
+        <div className="row">
+          <button className="primary" disabled={busy} onClick={() => act(api.planApprove)}>{busy ? "Working…" : "Approve"}</button>
+          <button className="ghost outlined" disabled={busy} onClick={() => act(api.planCancel)}>Cancel</button>
+        </div>
+      )}
+      {ran && <div className="row"><button className="ghost outlined" disabled={busy} onClick={() => act(api.planUndo)}>Undo</button></div>}
+    </div>
   );
 }

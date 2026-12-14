@@ -28,6 +28,15 @@ export function fakeChat(body) {
   if (last.role === "tool") {
     const data = JSON.parse(last.content);
     if (data.asked) return reply("");
+    if (data.error) return reply("Problem: " + data.error);
+    if (data.entries) {
+      const pdfs = data.entries.filter((e) => e.name.toLowerCase().endsWith(".pdf"));
+      if (!pdfs.length) return reply("I didn't find any PDF files there.");
+      const sep = data.path.includes("\\") ? "\\" : "/";
+      const target = data.path + sep + "Taxes";
+      return reply("", call("propose_file_plan", { summary: "Put the PDF files into a Taxes folder", operations: [{ action: "create_folder", path: target }, ...pdfs.map((p) => ({ action: "move", path: p.path, destination: target }))] }));
+    }
+    if (data.proposed) return reply(`Here's my plan (${data.steps} steps). It's waiting for your approval; nothing has changed yet.`);
     if (data.saved && data.category === "character") return reply("Saved Frank's sheet and recorded the chapter 7 level-up. He went from **level 1 to 3**, gaining +2 Intelligence and +2 Wisdom.");
     if (data.added) return reply(`Added that to "${data.title}".`);
     if (data.saved) return reply(`Got it. I filed that under "${data.category}".`);
@@ -78,6 +87,8 @@ export function fakeChat(body) {
       ].join("\n"),
     }));
   }
+  const browsing = /browsing the folder (.+?)(?: and have selected .+?)?\. "This folder"/.exec(instructions)?.[1];
+  if (/\bpdfs?\b/i.test(text) && browsing) return reply("", call("list_folder", { path: browsing }));
   const openProject = /They have this project open \(id (\d+)\)/.exec(instructions)?.[1];
   const relatedId = /"id":(\d+),"type":"memory"/.exec(body.instructions ?? "")?.[1];
   if (/\b(also|add that|more on)\b/i.test(text) && relatedId) return reply("", call("add_to_memory", { id: Number(relatedId), note: text }));

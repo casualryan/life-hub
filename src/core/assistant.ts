@@ -2,6 +2,8 @@ import type { Db } from "./db.ts";
 import type { ChatModel, LlmMessage, ToolSpec } from "./llm.ts";
 import type { Memory } from "./memory.ts";
 import type { Changes } from "./changes.ts";
+import type { FilePlans } from "./fileops.ts";
+import { listFolder, searchFiles } from "./files.ts";
 import { PROJECT_CATEGORY, type Action, type ChatMessage, type SearchHit, type UiContext } from "./types.ts";
 
 const MAX_STEPS = 8;
@@ -107,7 +109,59 @@ export const TOOLS: ToolSpec[] = [
   },
 ];
 
-function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[]): string {
+/** What the assistant needs in order to work with files. Absent in setups without file access. */
+export interface FileAccess {
+  plans: FilePlans;
+  /** Named folders (Desktop, Documents, Downloads...) so "my Downloads" resolves to a real path. */
+  places: () => { name: string; path: string }[];
+}
+
+export const FILE_TOOLS: ToolSpec[] = [
+  {
+    name: "find_files",
+    description: "Find files and folders by name under a folder (searches subfolders). Returns full paths. Read-only.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words that must all appear in the name, e.g. 'chapter draft' or '.pdf'." },
+        folder: { type: "string", description: "Full path of the folder to search in. Defaults to the folder the user is browsing, else their home folder." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "list_folder",
+    description: "List what is directly inside a folder: names, full paths, whether each is a folder, size and last change. Read-only.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Full path of the folder." } }, required: ["path"] },
+  },
+  {
+    name: "propose_file_plan",
+    description:
+      "Propose changes to the user's files: creating folders, moving or renaming, or sending to the Recycle Bin. Nothing is changed by this call. The plan is shown to the user, who approves or cancels it, and can undo it afterwards. Use exact paths from find_files or list_folder; never guess a path.",
+    parameters: {
+      type: "object",
+      properties: {
+        summary: { type: "string", description: "One short sentence describing the plan." },
+        operations: {
+          type: "array",
+          description: "Steps in order. Create a folder before moving things into it.",
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["create_folder", "move", "trash"] },
+              path: { type: "string", description: "Full path: the folder to create, or the file/folder to move or trash." },
+              destination: { type: "string", description: "For move: full path of the folder to move into, or the full new path (to rename)." },
+            },
+            required: ["action", "path"],
+          },
+        },
+      },
+      required: ["summary", "operations"],
+    },
+  },
+];
+
+function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[], files?: FileAccess): string {
   const projects = memory.listItems({ category: PROJECT_CATEGORY, limit: 50 });
   const cats = memory.categories().map((c) => `${c.category} (${c.count})`).join(", ") || "none yet";
   const d = new Date();
@@ -126,11 +180,25 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     "- If a request is ambiguous in a way that changes what you would do, call ask_user with the likely answers instead of guessing. Do not ask when a sensible reading is obvious.",
     "- Replies and memory content are displayed as Markdown. Use a table for stats, comparisons and before/after changes, and lists for several parallel points; keep simple things as plain sentences. When recording a change to something with stats, show old and new values side by side and call out what changed.",
     "- Reply briefly and plainly, and say what you saved, added, or connected. The user can undo any change with one click, so act rather than ask when the intent is clear.",
-    "- Calendar, tasks and files are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead.",
+    files
+      ? "- Calendar and tasks are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead."
+      : "- Calendar, tasks and files are not connected yet. If asked to schedule or remind, say so, and offer to save it as a memory instead.",
     "",
     `Existing categories: ${cats}.`,
     `Projects: ${projects.map((p) => `${p.title} (id ${p.id})`).join("; ") || "none yet"}.`,
   ];
+  if (files) {
+    lines.push(
+      "",
+      "Files:",
+      "- You can look for files (find_files, list_folder) and propose changes (propose_file_plan). You cannot see inside files.",
+      "- You never change files directly. propose_file_plan only shows the user a plan with Approve and Cancel buttons. After proposing, say the plan is waiting for their approval; never say files were moved, renamed or deleted.",
+      "- Look before you plan: use list_folder or find_files to get exact paths. Never invent a path or a file name.",
+      "- Nothing is ever overwritten, so pick destination names that are free. Use trash only when the user clearly asks to delete; it sends things to the Recycle Bin.",
+      "- If what to do is unclear (which files, where to), ask with ask_user before proposing.",
+      `- The user's folders: ${files.places().map((p) => `${p.name} = ${p.path}`).join("; ")}.`,
+    );
+  }
   if (related.length) {
     lines.push("", "Memories that may relate to the user's new message (found automatically; some may be irrelevant):", JSON.stringify(hitsForModel(memory, related)));
   } else {
@@ -140,7 +208,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     lines.push("", `The user is currently looking at: ${ui.view} view` +
       (ui.categoryFilter ? `, filtered to category "${ui.categoryFilter}"` : "") +
       (ui.searchQuery ? `, searching for "${ui.searchQuery}"` : "") + ".");
-    if (ui.folder) lines.push(`In Files they are browsing the folder ${ui.folder}` + (ui.selectedFile ? ` and have selected ${ui.selectedFile}` : "") + ". You cannot read, move or change files yet; if asked, say that is coming and offer to save a note about it instead.");
+    if (ui.folder) lines.push(`In Files they are browsing the folder ${ui.folder}` + (ui.selectedFile ? ` and have selected ${ui.selectedFile}` : "") + '. "This folder" and "this file" mean those.');
     if (ui.selectedItemId) {
       const it = memory.getItem(ui.selectedItemId);
       if (it) lines.push(`They have this ${it.category === PROJECT_CATEGORY ? "project" : "memory"} open (id ${it.id}), so "this" probably means it: [${it.category}] ${it.title} - ${it.content}`);
@@ -165,7 +233,7 @@ function hitsForModel(memory: Memory, hits: SearchHit[]) {
 }
 
 export class Assistant {
-  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel) {}
+  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess) {}
 
   history(limit = 200): ChatMessage[] {
     const rows = this.db.prepare("SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?) ORDER BY id").all(limit) as any[];
@@ -196,7 +264,7 @@ export class Assistant {
     const user = this.store("user", text);
 
     const messages: LlmMessage[] = [
-      { role: "system", content: systemPrompt(this.memory, ui, related) },
+      { role: "system", content: systemPrompt(this.memory, ui, related, this.files) },
       ...prior.map((m): LlmMessage => ({ role: m.role, content: m.content })),
       { role: "user", content: text },
     ];
@@ -204,7 +272,7 @@ export class Assistant {
     const model = this.getModel();
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const out = await model.complete(messages, TOOLS);
+      const out = await model.complete(messages, this.files ? [...TOOLS, ...FILE_TOOLS] : TOOLS);
       if (!out.toolCalls.length) {
         const assistant = this.store("assistant", out.content.trim() || "Done.", actions);
         return { user, assistant };
@@ -221,7 +289,7 @@ export class Assistant {
             question = { text: String(args.question).trim(), options };
             result = { asked: true };
           } else {
-            result = await this.runTool(call.name, args, entry.id, actions);
+            result = await this.runTool(call.name, args, entry.id, actions, ui);
           }
         } catch (e) {
           result = { error: String((e as Error).message ?? e) };
@@ -238,8 +306,29 @@ export class Assistant {
     return { user, assistant };
   }
 
-  private async runTool(name: string, args: any, entryId: number, actions: Action[]): Promise<unknown> {
+  private async runTool(name: string, args: any, entryId: number, actions: Action[], ui?: UiContext): Promise<unknown> {
     switch (name) {
+      case "find_files": {
+        if (!this.files) throw new Error("File access is not available");
+        if (!args.query) throw new Error("query is required");
+        const folder = args.folder || ui?.folder || this.files.places().find((p) => p.name === "Home")?.path || this.files.places()[0]?.path;
+        if (!folder) throw new Error("No folder to search in");
+        const found = searchFiles(folder, String(args.query), { limit: 60 });
+        actions.push({ type: "searched", summary: `Looked for files named "${args.query}" (${found.results.length} found)` });
+        return { searched_in: folder, complete: found.complete, results: found.results.map((e) => ({ path: e.path, folder: e.isDir, size: e.size, changed: e.modified })) };
+      }
+      case "list_folder": {
+        if (!this.files) throw new Error("File access is not available");
+        const listing = listFolder(String(args.path));
+        actions.push({ type: "listed", summary: `Looked in ${listing.path}` });
+        return { path: listing.path, entries: listing.entries.slice(0, 300).map((e) => ({ name: e.name, path: e.path, folder: e.isDir, size: e.size, changed: e.modified })), more: Math.max(0, listing.entries.length - 300) };
+      }
+      case "propose_file_plan": {
+        if (!this.files) throw new Error("File access is not available");
+        const plan = this.files.plans.propose(args.summary, args.operations);
+        actions.push({ type: "plan", summary: plan.summary, planId: plan.id });
+        return { proposed: true, plan_id: plan.id, steps: plan.operations.length, note: "Shown to the user for approval. Nothing has changed yet." };
+      }
       case "save_memory": {
         if (!args.title || !args.content || !args.category) throw new Error("category, title and content are required");
         const item = await this.memory.saveItem({ category: args.category, title: args.title, content: args.content, tags: args.tags, entryId });

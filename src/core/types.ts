@@ -51,11 +51,13 @@ export interface SearchHit {
 
 /** Something the assistant did, shown to the user under its reply. */
 export interface Action {
-  type: "saved" | "updated" | "searched" | "listed" | "archived" | "linked";
+  type: "saved" | "updated" | "searched" | "listed" | "archived" | "linked" | "plan";
   summary: string;
   itemId?: number;
   /** Present when this action changed something and can be undone. */
   changeId?: number;
+  /** Present when this action is a file plan waiting for (or past) the user's approval. */
+  planId?: number;
   undone?: boolean;
 }
 

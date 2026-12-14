@@ -19,9 +19,11 @@ function Icon({ dir }: { dir: boolean }) {
 interface Props {
   /** Tells the app (and so Petunia) what is being looked at. */
   onContext: (folder: string | null, selectedFile: string | null) => void;
+  /** Bumped when files may have changed (a plan was approved or undone). */
+  version: number;
 }
 
-export function FilesView({ onContext }: Props) {
+export function FilesView({ onContext, version }: Props) {
   const [places, setPlaces] = useState<Place[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [listing, setListing] = useState<Awaited<ReturnType<typeof api.listFolder>> | null>(null);
@@ -47,7 +49,7 @@ export function FilesView({ onContext }: Props) {
       (e) => { if (!stale) { setListing(null); setError(`This folder can't be opened: ${(e as Error).message}`); } },
     );
     return () => { stale = true; };
-  }, [folder]);
+  }, [folder, version]);
 
   useEffect(() => {
     if (!folder || !query.trim()) {

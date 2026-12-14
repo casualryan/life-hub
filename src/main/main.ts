@@ -11,6 +11,8 @@ import { buildBriefing, briefingNote } from "../core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../core/backup.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../core/files.ts";
 import { existsSync } from "node:fs";
+import { parse as parsePath } from "node:path";
+import { FilePlans } from "../core/fileops.ts";
 import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -69,7 +71,18 @@ const memory = new Memory(db, () => {
   return c.apiKey && c.embeddingModel ? new OpenAICompatibleEmbedder({ baseUrl: c.baseUrl, apiKey: c.apiKey, model: c.embeddingModel }) : null;
 });
 const changes = new Changes(db, memory);
-const assistant = new Assistant(db, memory, changes, getModel);
+const plans = new FilePlans(db, {
+  // Petunia may change things in the user's own folders and on other drives, never in system or application folders.
+  roots: () => {
+    if (process.env.LIFEHUB_FILES_HOME) return [process.env.LIFEHUB_FILES_HOME];
+    const home = app.getPath("home");
+    const systemDrive = parsePath(home).root.toLowerCase();
+    return [home, ...places().filter((p) => p.kind === "drive" && p.path.toLowerCase() !== systemDrive).map((p) => p.path)];
+  },
+  blocked: () => [join(app.getPath("home"), "AppData"), dataDir],
+  trash: (path) => shell.trashItem(path),
+});
+const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") });
 const tidy = new Tidy(db, memory, changes, getModel);
 
 /** Where backups and exports go. Pointing it inside a cloud-synced folder gives off-computer copies. */
@@ -189,6 +202,10 @@ const handlers: Record<string, Handler> = {
     kvSet(db, "files:pinned", JSON.stringify(next));
     return places();
   },
+  "plan:get": (id: number) => plans.get(Number(id)),
+  "plan:approve": (id: number) => plans.approve(Number(id)),
+  "plan:cancel": (id: number) => plans.cancel(Number(id)),
+  "plan:undo": (id: number) => plans.undo(Number(id)),
   "backup:status": () => backupStatus(),
   "backup:now": () => {
     backupDatabase(db, backupDir());

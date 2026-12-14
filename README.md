@@ -13,7 +13,8 @@ Installing a newer release over an older one keeps all your data.
 ## What works today
 
 - **Tabs.** Home, Memory, Files, Calendar and Apps across the top, with Petunia docked on the right of every tab (Ctrl+. hides or shows her). Calendar and Apps are placeholders for now.
-- **Files.** Browse your folders and drives, preview images and text, search names inside any folder, pin folders you use often, and open files in their usual program. Read-only for now: nothing here moves, renames or deletes files.
+- **Files.** Browse your folders and drives, preview images and text, search names inside any folder, pin folders you use often, and open files in their usual program. Browsing never changes anything.
+- **File actions.** Ask Petunia to find or organize files ("put the PDFs in this folder into a Taxes folder"). She shows a plan listing every step; nothing happens until you press Approve, and Undo puts things back. She never overwrites a file, deletions go to the Recycle Bin, and she can only touch your own folders and extra drives, never Windows, program or app-data folders.
 - **Chat with memory.** Tell Petunia (the assistant) an idea, goal or fact and it files it under a category. Ask about it later, in different words, and it searches before answering.
 - **Nothing is lost.** Everything you type is written word-for-word to a permanent log before the model is contacted. Organized memories link back to those original words.
 - **Memory browser.** Browse by category, search by keyword and by meaning, edit or archive memories.

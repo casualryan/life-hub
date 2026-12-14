@@ -2,7 +2,7 @@
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
 import { _electron as electron } from "playwright-core";
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ const FRANK = `In chapter 7 of my story, Frank leveled up from 1 to 3 after a bi
 const mock = await startMockLlm();
 const dataDir = mkdtempSync(join(tmpdir(), "lifehub-e2e-"));
 const backupDir = join(dataDir, "backups");
-const filesHome = join(dataDir, "home");
+const filesHome = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-files-")), "home");
 mkdirSync(join(filesHome, "Stories", "Fox novel"), { recursive: true });
 writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up from 1 to 3 after the fight at the quarry.");
 writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
@@ -164,6 +164,27 @@ assert.equal(await page.locator(".frow").count(), 1);
 await page.getByLabel("Search files").fill("");
 await page.locator(".sidebar").getByRole("button", { name: "Stories" }).click();
 await page.getByRole("button", { name: "Unpin" }).waitFor();
+
+// Petunia proposes a file plan; nothing moves until it is approved, and it can be undone.
+await page.locator(".sidebar").getByRole("button", { name: "Home" }).click();
+await page.locator(".frow").filter({ hasText: "taxes-2026.pdf" }).waitFor();
+await box.fill("put the pdfs in this folder into a Taxes folder");
+await box.press("Enter");
+const plan = page.locator(".plan").last();
+await plan.getByText("Waiting for your approval").waitFor();
+await plan.locator("li").filter({ hasText: "New folder" }).filter({ hasText: "Taxes" }).waitFor();
+await plan.locator("li").filter({ hasText: "Move" }).filter({ hasText: "taxes-2026.pdf" }).waitFor();
+assert.ok(existsSync(join(filesHome, "taxes-2026.pdf")) && !existsSync(join(filesHome, "Taxes")), "a proposal alone must not touch files");
+await shot("12-plan.png");
+await plan.getByRole("button", { name: "Approve" }).click();
+await plan.getByText("Done", { exact: true }).waitFor();
+assert.ok(existsSync(join(filesHome, "Taxes", "taxes-2026.pdf")) && !existsSync(join(filesHome, "taxes-2026.pdf")));
+await page.locator(".frow").filter({ hasText: "Taxes" }).first().waitFor(); // the Files tab refreshed by itself
+assert.equal(await page.locator(".frow").filter({ hasText: "taxes-2026.pdf" }).count(), 0);
+await plan.getByRole("button", { name: "Undo" }).click();
+await plan.getByText("Undone", { exact: true }).waitFor();
+assert.ok(existsSync(join(filesHome, "taxes-2026.pdf")) && !existsSync(join(filesHome, "Taxes")));
+await page.locator(".frow").filter({ hasText: "taxes-2026.pdf" }).waitFor();
 await tab("Memory");
 await page.locator(".sidebar").getByText("Everything").click();
 

@@ -6,6 +6,7 @@ const CHANNELS = [
   "memory:linked", "links:remove", "projects:create", "change:undo",
   "tidy:list", "tidy:run", "tidy:accept", "tidy:dismiss", "briefing:get", "briefing:note",
   "files:places", "files:list", "files:search", "files:preview", "files:open", "files:reveal", "files:pin",
+  "plan:get", "plan:approve", "plan:cancel", "plan:undo",
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
   "settings:get", "settings:set", "settings:test",
   "window:minimize", "window:toggleFullscreen", "window:close",

@@ -1,4 +1,5 @@
 import type { FileEntry, Listing, Preview } from "../core/files.ts";
+import type { FilePlan } from "../core/fileops.ts";
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -36,6 +37,10 @@ export const api = {
   openFile: (path: string) => call<void>("files:open", path),
   revealFile: (path: string) => call<void>("files:reveal", path),
   pinFolder: (path: string, on: boolean) => call<Place[]>("files:pin", path, on),
+  plan: (id: number) => call<FilePlan | null>("plan:get", id),
+  planApprove: (id: number) => call<FilePlan>("plan:approve", id),
+  planCancel: (id: number) => call<FilePlan>("plan:cancel", id),
+  planUndo: (id: number) => call<FilePlan>("plan:undo", id),
   backupStatus: () => call<BackupStatus>("backup:status"),
   backupNow: () => call<BackupStatus>("backup:now"),
   backupExport: () => call<{ folder: string; count: number }>("backup:export"),
@@ -51,6 +56,6 @@ export const api = {
   win: (action: "minimize" | "toggleFullscreen" | "close") => call<void>(`window:${action}`),
 };
 
-export type { FileEntry, Listing, Place, Preview };
+export type { FileEntry, FilePlan, Listing, Place, Preview };
 export type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext };
 export const PROJECT = "project";

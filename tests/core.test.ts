@@ -6,7 +6,8 @@ import { Changes } from "../src/core/changes.ts";
 import { Tidy } from "../src/core/tidy.ts";
 import { buildBriefing, briefingNote } from "../src/core/briefing.ts";
 import { backedUpToday, backupDatabase, exportMarkdown, listBackups } from "../src/core/backup.ts";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { FilePlans } from "../src/core/fileops.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../src/core/files.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -464,6 +465,138 @@ describe("files", () => {
     const big = previewFile(join(root, "big.log"));
     expect(big).toMatchObject({ kind: "text", truncated: true });
     expect((big as any).text.length).toBe(100 * 1024);
+  });
+});
+
+describe("file plans", () => {
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), "lh-plans-"));
+    const home = join(root, "home");
+    mkdirSync(join(home, "Downloads"), { recursive: true });
+    mkdirSync(join(home, "AppData"));
+    mkdirSync(join(root, "outside"));
+    writeFileSync(join(home, "Downloads", "a.pdf"), "A");
+    writeFileSync(join(home, "Downloads", "b.pdf"), "B");
+    writeFileSync(join(home, "Downloads", "notes.txt"), "N");
+    writeFileSync(join(root, "outside", "secret.txt"), "S");
+    const trashed: string[] = [];
+    const plans = new FilePlans(db, { roots: () => [home], blocked: () => [join(home, "AppData")], trash: async (p) => { trashed.push(p); rmSync(p, { recursive: true }); } });
+    return { root, home, dl: join(home, "Downloads"), plans, trashed };
+  }
+
+  it("changes nothing when proposed, then moves on approval and puts everything back on undo", async () => {
+    const { home, dl, plans } = setup();
+    const taxes = join(home, "Documents", "Taxes");
+    const plan = plans.propose("Sort PDFs", [
+      { action: "create_folder", path: taxes },
+      { action: "move", path: join(dl, "a.pdf"), destination: taxes }, // a folder: keep the name
+      { action: "move", path: join(dl, "b.pdf"), destination: join(taxes, "b-2026.pdf") }, // a full path: rename
+    ]);
+    expect(plan.status).toBe("pending");
+    expect(plan.operations[1]).toEqual({ type: "move", from: join(dl, "a.pdf"), to: join(taxes, "a.pdf") });
+    expect(existsSync(taxes)).toBe(false);
+    expect(readdirSync(dl).sort()).toEqual(["a.pdf", "b.pdf", "notes.txt"]);
+
+    const done = await plans.approve(plan.id);
+    expect(done).toMatchObject({ status: "done", completed: 3, problem: null });
+    expect(readdirSync(taxes).sort()).toEqual(["a.pdf", "b-2026.pdf"]);
+    expect(readFileSync(join(taxes, "b-2026.pdf"), "utf8")).toBe("B");
+    expect(readdirSync(dl)).toEqual(["notes.txt"]);
+    await expect(plans.approve(plan.id)).rejects.toThrow("no longer waiting");
+
+    const undone = plans.undo(plan.id);
+    expect(undone).toMatchObject({ status: "undone", undoNote: null });
+    expect(readdirSync(dl).sort()).toEqual(["a.pdf", "b.pdf", "notes.txt"]);
+    expect(existsSync(join(home, "Documents"))).toBe(false); // folders it created are gone again
+    expect(() => plans.undo(plan.id)).toThrow("nothing to undo");
+  });
+
+  it("refuses plans that leave the allowed folders, overwrite, or use paths that do not exist", () => {
+    const { root, home, dl, plans } = setup();
+    const bad = (ops: any[]) => { try { plans.propose("x", ops); return ""; } catch (e) { return (e as Error).message; } };
+    expect(bad([{ action: "move", path: join(root, "outside", "secret.txt"), destination: dl }])).toContain("outside the folders");
+    expect(bad([{ action: "move", path: join(dl, "a.pdf"), destination: join(root, "outside") }])).toContain("outside the folders");
+    expect(bad([{ action: "move", path: join(dl, "a.pdf"), destination: join(home, "AppData", "a.pdf") }])).toContain("outside the folders");
+    expect(bad([{ action: "trash", path: home }])).toContain("outside the folders"); // the home folder itself is untouchable
+    expect(bad([{ action: "move", path: join(dl, "..", "..", "outside", "secret.txt"), destination: dl }])).toContain("outside the folders");
+    expect(bad([{ action: "move", path: join(dl, "a.pdf"), destination: join(dl, "b.pdf") }])).toContain("nothing is ever overwritten");
+    expect(bad([{ action: "move", path: join(dl, "a.pdf"), destination: join(dl, "c.pdf") }, { action: "move", path: join(dl, "b.pdf"), destination: join(dl, "c.pdf") }])).toContain("nothing is ever overwritten");
+    expect(bad([{ action: "move", path: join(dl, "ghost.pdf"), destination: home }])).toContain("does not exist");
+    expect(bad([{ action: "move", path: join(dl, "a.pdf"), destination: home }, { action: "trash", path: join(dl, "a.pdf") }])).toContain("does not exist");
+    expect(bad([{ action: "move", path: dl, destination: join(dl, "inner") }])).toContain("into itself");
+    expect(bad([{ action: "move", path: "a.pdf", destination: dl }])).toContain("full path");
+    expect(bad([{ action: "format_disk", path: dl }])).toContain("unknown action");
+    expect(bad([])).toContain("at least one");
+    expect(readdirSync(dl).sort()).toEqual(["a.pdf", "b.pdf", "notes.txt"]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM file_plans").get()).toEqual({ n: 0 }); // nothing invalid is stored
+  });
+
+  it("stops without overwriting if a file appears after the plan was made, and can still undo the part it did", async () => {
+    const { home, dl, plans } = setup();
+    const plan = plans.propose("Move both", [
+      { action: "move", path: join(dl, "a.pdf"), destination: home },
+      { action: "move", path: join(dl, "b.pdf"), destination: home },
+    ]);
+    writeFileSync(join(home, "b.pdf"), "someone else's file");
+    const res = await plans.approve(plan.id);
+    expect(res).toMatchObject({ status: "partial", completed: 1 });
+    expect(res.problem).toContain("Stopped at step 2");
+    expect(readFileSync(join(home, "b.pdf"), "utf8")).toBe("someone else's file");
+    expect(existsSync(join(dl, "b.pdf"))).toBe(true);
+    plans.undo(plan.id);
+    expect(existsSync(join(dl, "a.pdf"))).toBe(true);
+  });
+
+  it("sends deletions to the Recycle Bin and says so on undo", async () => {
+    const { dl, plans, trashed } = setup();
+    const plan = plans.propose("Delete notes", [{ action: "trash", path: join(dl, "notes.txt") }]);
+    expect(trashed).toEqual([]);
+    await plans.approve(plan.id);
+    expect(trashed).toEqual([join(dl, "notes.txt")]);
+    expect(plans.undo(plan.id).undoNote).toContain("1 item is in the Recycle Bin");
+  });
+
+  it("cancels a pending plan and never runs it afterwards", async () => {
+    const { home, dl, plans } = setup();
+    const plan = plans.propose("Move", [{ action: "move", path: join(dl, "a.pdf"), destination: home }]);
+    expect(plans.cancel(plan.id)!.status).toBe("cancelled");
+    await expect(plans.approve(plan.id)).rejects.toThrow();
+    expect(existsSync(join(dl, "a.pdf"))).toBe(true);
+  });
+
+  it("lets the assistant look, then propose, without touching anything", async () => {
+    const { home, dl, plans } = setup();
+    const m = new Memory(db);
+    const seen: LlmMessage[][] = [];
+    const steps = [
+      { name: "list_folder", args: { path: dl } },
+      { name: "find_files", args: { query: "pdf" } },
+      { name: "propose_file_plan", args: { summary: "Tidy", operations: [{ action: "move", path: join(dl, "nope.pdf"), destination: home }] } }, // a guessed path
+      { name: "propose_file_plan", args: { summary: "Tidy", operations: [{ action: "move", path: join(dl, "a.pdf"), destination: home }] } },
+    ];
+    const model: ChatModel = { complete: async (msgs, tools) => {
+      seen.push(structuredClone(msgs));
+      expect(tools.map((t) => t.name)).toContain("propose_file_plan");
+      const s = steps.shift();
+      return s ? { content: "", toolCalls: [{ id: String(steps.length), name: s.name, arguments: JSON.stringify(s.args) }] } : { content: "Waiting for approval.", toolCalls: [] };
+    } };
+    const a = new Assistant(db, m, new Changes(db, m), () => model, { plans, places: () => [{ name: "Home", path: home }] });
+    const out = await a.handle("tidy my downloads", { view: "files", folder: dl });
+    expect(seen[0][0].content).toContain(`browsing the folder ${dl}`);
+    expect(seen[0][0].content).toContain(`Home = ${home}`);
+    expect((seen[1].at(-1) as any).content).toContain('"name":"a.pdf"');
+    expect((seen[2].at(-1) as any).content).toContain(`"searched_in":"${dl}"`.replace(/\\/g, "\\\\"));
+    expect((seen[3].at(-1) as any).content).toContain("does not exist"); // the bad plan was rejected and explained
+    const planAction = out.assistant.actions.find((x) => x.planId)!;
+    expect(planAction).toMatchObject({ type: "plan", summary: "Tidy" });
+    expect(plans.get(planAction.planId!)!.status).toBe("pending");
+    expect(existsSync(join(dl, "a.pdf"))).toBe(true);
+  });
+
+  it("offers no file tools when file access is not set up", async () => {
+    const m = new Memory(db);
+    const model: ChatModel = { complete: async (msgs, tools) => { expect(tools.map((t) => t.name)).not.toContain("find_files"); expect(msgs[0].content).toContain("files are not connected"); return { content: "ok", toolCalls: [] }; } };
+    await new Assistant(db, m, new Changes(db, m), () => model).handle("hi");
   });
 });
 
