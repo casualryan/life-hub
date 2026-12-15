@@ -159,7 +159,12 @@ export async function weekDigest(deps: StaffDeps, now = new Date()) {
   const overdue = open.filter((t) => t.due && (t.due.length === 10 ? t.due < today : t.due < now.toISOString()));
 
   let coming: { title: string; when: string }[] | "not connected" | "could not be read" = "not connected";
+  // Dated to-dos live on the calendar; the ones ticked off this week count as finished too.
+  let tickedOff: string[] = [];
   if (deps.calendar?.connected) {
+    try {
+      tickedOff = (await deps.calendar.listEvents(since, now)).filter((e) => e.reminder && e.done).map((e) => e.title);
+    } catch {}
     try {
       coming = (await deps.calendar.listEvents(now, new Date(now.getTime() + 7 * DAY))).slice(0, 40).map((e) => ({ title: e.title, when: e.allDay ? e.start : new Date(e.start).toLocaleString() }));
     } catch {
@@ -172,7 +177,7 @@ export async function weekDigest(deps: StaffDeps, now = new Date()) {
     memories: { total: all.length, new_this_week: created.slice(0, 60).map(brief), added_to_this_week: addedTo.slice(0, 30).map((i) => ({ ...brief(i), added: i.notes.filter((n) => n.created_at >= iso).map((n) => clip(n.text, 200)) })) },
     projects,
     focus: { total_minutes: [...byProject.values()].reduce((n, p) => n + p.minutes, 0), by_project: Object.fromEntries(byProject), focus_projects: deps.focus?.projects().map((p) => p.name) ?? [] },
-    tasks: { finished_this_week: tasks.filter((t) => t.done_at && t.done_at >= iso).map((t) => t.title), open: open.slice(0, 40).map((t) => ({ title: t.title, due: t.due })), overdue: overdue.map((t) => ({ title: t.title, due: t.due })) },
+    tasks: { finished_this_week: [...tasks.filter((t) => t.done_at && t.done_at >= iso).map((t) => t.title), ...tickedOff], open: open.slice(0, 40).map((t) => ({ title: t.title, due: t.due })), overdue: overdue.map((t) => ({ title: t.title, due: t.due })) },
     calendar_next_7_days: coming,
   };
 }

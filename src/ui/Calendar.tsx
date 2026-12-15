@@ -209,6 +209,16 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
     setSelectedDay(n === 0 ? dayKey(now) : dayKey(new Date(now.getFullYear(), now.getMonth() + n, 1)));
     setOpenEvent(null);
   };
+  // Ticking a dated to-do off: shown at once, then saved to Google Calendar.
+  const tick = async (e: CalEvent, done: boolean) => {
+    setEvents((list) => list.map((x) => (x.id === e.id ? { ...x, done } : x)));
+    try {
+      await api.calSetDone(e.id, done);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+    onChanged();
+  };
   const addReminder = async () => {
     setRemError(null);
     try {
@@ -283,11 +293,12 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
           <h2>{dayLabel(pickedDate)}</h2>
           {!picked.events.length && !picked.tasks.length && <div className="agenda-empty">Nothing scheduled.</div>}
           {picked.events.map((e) => (
-            <div key={e.id} className={"agenda-item event" + (openEvent === e.id ? " open" : "")}>
+            <div key={e.id} className={"agenda-item event" + (openEvent === e.id ? " open" : "") + (e.reminder ? " todo" : "") + (e.done ? " done" : "")}>
+              {e.reminder && <input type="checkbox" className="agenda-check" aria-label={`Done: ${e.title}`} title={e.done ? "Done. Untick to undo." : "Tick when you have done it"} checked={e.done} onChange={(ev) => void tick(e, ev.target.checked)} />}
               <button className="agenda-row" onClick={() => setOpenEvent(openEvent === e.id ? null : e.id)}>
                 <span className="agenda-time">{e.allDay ? "All day" : dayKey(new Date(e.start)) === selectedDay ? time(e.start) : "Continues"}</span>
                 <span className="agenda-title">{e.title}</span>
-                {e.reminder && <span className="agenda-where">Reminder</span>}
+                {e.reminder && <span className="agenda-where">{e.done ? "Done" : "To-do"}</span>}
               </button>
               {openEvent === e.id && (
                 <div className="agenda-detail">
@@ -353,7 +364,12 @@ export function TodayWidget({ version, onOpenCalendar }: { version: number; onOp
   return (
     <div className="w-today">
       {!events.length && !due.length && <div className="w-empty">Nothing on today.{!connected && " Connect Google Calendar in Settings to see your events here."}</div>}
-      {events.map((e) => <div key={e.id} className="agenda-row"><span className="agenda-time">{e.allDay ? "All day" : time(e.start)}</span><span className="agenda-title">{e.title}</span></div>)}
+      {events.map((e) => (
+        <div key={e.id} className={"agenda-row" + (e.done ? " done" : "")}>
+          {e.reminder && <input type="checkbox" className="agenda-check" aria-label={`Done: ${e.title}`} checked={e.done} onChange={async (ev) => { const done = ev.target.checked; setEvents((l) => l.map((x) => (x.id === e.id ? { ...x, done } : x))); await api.calSetDone(e.id, done).catch(() => {}); }} />}
+          <span className="agenda-time">{e.allDay ? "All day" : time(e.start)}</span><span className="agenda-title">{e.title}</span>
+        </div>
+      ))}
       {due.map((t) => <div key={"t" + t.id} className="agenda-row"><span className="agenda-time">{taskDay(t)! < today ? "Overdue" : taskTime(t) ?? "Task"}</span><span className="agenda-title">{t.title}</span></div>)}
       <button className="link w-more" onClick={onOpenCalendar}>Open calendar →</button>
     </div>

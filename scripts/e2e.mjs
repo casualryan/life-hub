@@ -214,7 +214,17 @@ assert.match(await tuesday.getAttribute("aria-label"), /^Tuesday/);
 await tuesday.click();
 const agenda = page.getByRole("region", { name: "Selected day" });
 await agenda.locator(".agenda-item.event").filter({ hasText: "Dentist" }).filter({ hasText: "3:00 PM" }).waitFor();
-await agenda.locator(".agenda-item.event").filter({ hasText: "Get lunch before the dentist" }).filter({ hasText: "1:00 PM" }).filter({ hasText: "Reminder" }).waitFor();
+const lunch = agenda.locator(".agenda-item.event").filter({ hasText: "Get lunch before the dentist" }).filter({ hasText: "1:00 PM" });
+await lunch.filter({ hasText: "To-do" }).waitFor();
+// A dated to-do can be ticked off: it stays on Google Calendar, marked done, and can be un-ticked.
+await lunch.getByRole("checkbox", { name: "Done: Get lunch before the dentist" }).click();
+await lunch.filter({ hasText: "Done" }).waitFor();
+await until(() => mock.state.google.events.some((e) => e.summary === "✓ Get lunch before the dentist" && e.extendedProperties.private.done && e.extendedProperties.private.lifehub === "reminder"), "ticked off on Google Calendar");
+assert.equal(await agenda.locator(".agenda-item.event").filter({ hasText: "3:00 PM" }).getByRole("checkbox").count(), 0, "an appointment has no tick box");
+await shot("39-todo-done.png");
+await lunch.getByRole("checkbox").click();
+await until(() => mock.state.google.events.some((e) => e.summary === "Get lunch before the dentist" && !e.extendedProperties.private.done), "un-ticked again");
+await lunch.filter({ hasText: "To-do" }).waitFor();
 // Both are on Google Calendar; the to-do list only keeps things without a date.
 assert.deepEqual(mock.state.google.events.map((e) => e.summary).sort(), ["Dentist", "Get lunch before the dentist"]);
 assert.equal(await tasksPanel.getByText("Get lunch before the dentist").count(), 0);

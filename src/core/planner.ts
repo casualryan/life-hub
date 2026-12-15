@@ -57,7 +57,7 @@ export const PLANNER_TOOLS: ToolSpec[] = [
   {
     name: "update_event",
     description: "Change an event on the user's Google Calendar (title, time, location, description). Get the id from list_events. Moving the start keeps the event's length unless you also give an end.",
-    parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, start: { type: "string" }, end: { type: "string" }, location: { type: "string" }, description: { type: "string" } }, required: ["id"] },
+    parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, start: { type: "string" }, end: { type: "string" }, location: { type: "string" }, description: { type: "string" }, done: { type: "boolean", description: "Tick a dated to-do or reminder off (true) or un-tick it (false). It stays on the calendar, marked done. Use this when the user says they did it; do not delete it." } }, required: ["id"] },
   },
   { name: "delete_event", description: "Delete an event from the user's Google Calendar. Only when the user clearly asks. Get the id from list_events. For a repeating event or reminder, the id deletes that one day; pass its series_id instead to stop all of them.", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
 ];
@@ -65,7 +65,7 @@ export const PLANNER_TOOLS: ToolSpec[] = [
 export const PLANNER_TOOL_NAMES = new Set(PLANNER_TOOLS.map((t) => t.name));
 
 const taskOut = (t: Task) => ({ id: t.id, title: t.title, notes: t.notes || undefined, due: localStamp(t.due), remind_at: localStamp(t.remind_at), repeats: t.repeat || undefined, done: !!t.done_at });
-const eventOut = (e: CalEvent) => ({ id: e.id, series_id: e.seriesId && e.seriesId !== e.id ? e.seriesId : undefined, repeats: e.seriesId ? true : undefined, title: e.title, start: localStamp(e.start), end: e.allDay && e.end === e.start ? undefined : localStamp(e.end), location: e.location || undefined, description: e.description || undefined });
+const eventOut = (e: CalEvent) => ({ id: e.id, kind: e.reminder ? "to-do or reminder" : undefined, done: e.reminder ? e.done : undefined, series_id: e.seriesId && e.seriesId !== e.id ? e.seriesId : undefined, repeats: e.seriesId ? true : undefined, title: e.title, start: localStamp(e.start), end: e.allDay && e.end === e.start ? undefined : localStamp(e.end), location: e.location || undefined, description: e.description || undefined });
 const eventInput = (e: CalEvent) => ({ title: e.title, start: e.start, end: e.end, location: e.location, description: e.description });
 
 const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -91,6 +91,7 @@ export function registerPlannerUndo(changes: Changes, p: Planner): void {
   changes.register("task_changed", async (d: { before: Task }) => p.tasks.restore(d.before));
   changes.register("event_created", async (d: { id: string }) => p.calendar.deleteEvent(d.id).catch((e) => { if (!/no longer on the calendar/.test(e.message)) throw e; }));
   changes.register("event_updated", async (d: { id: string; before: CalEvent }) => void (await p.calendar.updateEvent(d.id, eventInput(d.before))));
+  changes.register("event_done", async (d: { id: string; done: boolean }) => void (await p.calendar.setDone(d.id, d.done)));
   changes.register("event_deleted", async (d: { before: CalEvent }) => void (await p.calendar.createEvent(eventInput(d.before))));
 }
 
@@ -150,6 +151,12 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
     }
     case "update_event": {
       const before = await cal().getEvent(String(args.id));
+      if (typeof args.done === "boolean") {
+        const e = await cal().setDone(before.id, args.done);
+        const summary = `${args.done ? "Marked done" : "Marked not done"}: ${e.title}`;
+        actions.push({ type: "updated", summary, changeId: changes.record(summary, { kind: "custom", handler: "event_done", data: { id: e.id, done: before.done } }) });
+        return { updated: true, event: eventOut(e) };
+      }
       const e = await cal().updateEvent(before.id, args);
       const summary = `Changed event: ${e.title}, ${whenText(e.start)}`;
       actions.push({ type: "updated", summary, changeId: changes.record(summary, { kind: "custom", handler: "event_updated", data: { id: e.id, before } }) });
@@ -189,6 +196,7 @@ export function plannerPrompt(p: Planner): string[] {
     ...common,
     "- Google Calendar is connected, and the rule is: ANYTHING with a date or time goes on Google Calendar, so the user sees it on their phone. Only to-dos with no date stay on Life Hub's own list.",
     "- Something the user attends or does over a span of time (appointment, meeting, work shift, class, trip) is create_event with its real start and end. A work schedule is one event per shift, each with start and end.",
+    "- Dated to-dos and reminders on the calendar can be ticked off. When the user says they did one, find it with list_events and call update_event with done true. Never delete it for that.",
     "- A reminder (\"remind me at 1 to get lunch\", \"remind me two hours before\" an appointment at 15:00 → 13:00) is add_task with remind_at and a title saying what to do; it becomes a short Google Calendar event that notifies at that moment. One message can need both an event and a reminder.",
     "- Before creating events you may check list_events for clashes when it matters. In replies, state the day, date and time you used so the user can catch a mistake, and say it is on their Google Calendar.",
   ];

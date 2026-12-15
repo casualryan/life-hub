@@ -64,6 +64,8 @@ export interface CalEvent {
   link: string | null;
   /** A reminder Life Hub put on the calendar (a short event that notifies at its start). */
   reminder: boolean;
+  /** A reminder or dated to-do that has been ticked off. */
+  done: boolean;
   /** For a repeating event: the id of the whole series (deleting that stops it). */
   seriesId: string | null;
 }
@@ -109,11 +111,15 @@ export function toGoogleTimes(start: string, end: string | null | undefined, tim
   return { start: { dateTime: s.toISOString(), timeZone }, end: { dateTime: e.toISOString(), timeZone } };
 }
 
+/** A finished to-do shows with a tick in front of its title on Google Calendar itself (and so on the phone). */
+const DONE_MARK = /^✓ /;
+
 export function fromGoogle(g: any): CalEvent {
   const allDay = !!g.start?.date;
   return {
     id: String(g.id),
-    title: g.summary || "(no title)",
+    title: String(g.summary || "(no title)").replace(DONE_MARK, ""),
+    done: !!g.extendedProperties?.private?.done,
     start: allDay ? g.start.date : new Date(g.start?.dateTime).toISOString(),
     end: allDay ? addDays(g.end?.date ?? addDays(g.start.date, 1), -1) : new Date(g.end?.dateTime ?? g.start?.dateTime).toISOString(),
     allDay,
@@ -388,6 +394,13 @@ export class GoogleCalendar {
       Object.assign(body, toGoogleTimes(start, end, this.timeZone()));
     }
     return fromGoogle(await this.call("PATCH", this.eventPath(id), body));
+  }
+
+  /** Ticks a dated to-do or reminder off (or un-ticks it). It stays on the calendar, marked as done. */
+  async setDone(id: string, done: boolean, now = new Date()): Promise<CalEvent> {
+    const cur = await this.call("GET", this.eventPath(id));
+    const title = String(cur.summary || "").replace(DONE_MARK, "");
+    return fromGoogle(await this.call("PATCH", this.eventPath(id), { summary: (done ? "✓ " : "") + title, extendedProperties: { private: { ...(cur.extendedProperties?.private ?? {}), done: done ? now.toISOString() : null } } }));
   }
 
   async deleteEvent(id: string): Promise<void> {

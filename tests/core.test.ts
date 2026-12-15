@@ -699,7 +699,7 @@ describe("google calendar", () => {
     const results = seen[2].filter((x) => x.role === "tool").map((x) => JSON.parse(x.content));
     // Both the appointment and the reminder are on Google Calendar; nothing dated stays only in Life Hub.
     expect(results[2].events).toEqual([
-      { id: "ev2", title: "Get lunch before the dentist", start: "2030-03-05T13:00 (Tue)", end: "2030-03-05T13:15 (Tue)" },
+      { id: "ev2", kind: "to-do or reminder", done: false, title: "Get lunch before the dentist", start: "2030-03-05T13:00 (Tue)", end: "2030-03-05T13:15 (Tue)" },
       { id: "ev1", title: "Dentist", start: "2030-03-05T15:00 (Tue)", end: "2030-03-05T16:00 (Tue)" },
     ]);
     expect(results[3].tasks).toEqual([]);

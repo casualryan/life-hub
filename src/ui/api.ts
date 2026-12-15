@@ -154,6 +154,7 @@ export const api = {
   calConnectService: (calendarId: string) => call<CalStatus>("calendar:connectService", calendarId),
   calDisconnect: () => call<CalStatus>("calendar:disconnect"),
   calEvents: (from: Date, to: Date) => call<CalEvent[]>("calendar:events", from.toISOString(), to.toISOString()),
+  calSetDone: (id: string, done: boolean) => call<CalEvent>("calendar:setDone", id, done),
   calDeleteEvent: (id: string) => call<void>("calendar:deleteEvent", id),
   calOpen: (url: string) => call<void>("calendar:open", url),
   updateCheck: () => call<UpdateInfo>("update:check"),

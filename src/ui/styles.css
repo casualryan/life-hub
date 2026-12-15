@@ -660,3 +660,11 @@ section[aria-label="Overlay"] input[type="time"] { width: auto; }
 .goal-steps .check input[type="checkbox"], .goal-kind input[type="radio"] { width: auto; flex: none; margin: 0; }
 .goal-kind .check { display: flex; align-items: center; gap: 8px; }
 .goal-steps input:not([type]) { margin-top: 4px; }
+
+/* dated to-dos on the calendar can be ticked off */
+.agenda-item.todo { display: grid; grid-template-columns: auto 1fr; align-items: start; }
+.agenda-item.todo > .agenda-check { margin: 14px 0 0 12px; }
+.agenda-item.todo > .agenda-detail { grid-column: 1 / -1; }
+.agenda-check { width: auto; flex: none; accent-color: var(--accent); cursor: pointer; }
+.agenda-item.done .agenda-title, .agenda-row.done .agenda-title { text-decoration: line-through; opacity: 0.55; }
+.w-today .agenda-row { display: flex; align-items: center; gap: 8px; }

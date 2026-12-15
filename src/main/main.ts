@@ -239,7 +239,7 @@ function collectPings(now = new Date()) {
     pings.add({ key: `task:${t.id}@${t.remind_at}`, kind: "task", ref: t.id, title: t.title, body: t.notes, fireAt: at, missed: late(at.getTime()) });
   }
   for (const e of upcoming) {
-    if (e.allDay) continue;
+    if (e.allDay || e.done) continue;
     const start = new Date(e.start).getTime();
     const key = `event:${e.id}@${e.start}`;
     if (e.reminder) {
@@ -983,6 +983,9 @@ const handlers: Record<string, Handler> = {
     // Done on a one-off reminder ticks its task off; a repeating one just waits for next time.
     const t = p.kind === "task" ? tasks.get(Number(p.ref)) : null;
     if (t && !t.repeat && !t.done_at) tasks.update(t.id, { done: true });
+    // A calendar reminder is ticked off on the calendar too (in the background; the ping closes at once).
+    const ev = p.kind === "event" ? upcoming.find((e) => e.id === p.ref && e.reminder) : null;
+    if (ev) void calendar.setDone(ev.id, true).then(() => { ev.done = true; mainWindow?.webContents.send("data:changed"); }).catch(() => {});
     pings.close(p.id);
     mainWindow?.webContents.send("data:changed");
     return pings.open();
@@ -1046,6 +1049,16 @@ const handlers: Record<string, Handler> = {
     return calendarStatus();
   },
   "calendar:events": (from: string, to: string) => calendar.listEvents(new Date(from), new Date(to)),
+  "calendar:setDone": async (id: string, done: boolean) => {
+    const e = await calendar.setDone(String(id), !!done);
+    const known = upcoming.find((u) => u.id === e.id);
+    if (known) known.done = e.done;
+    if (e.done) {
+      pings.closeFor("event", e.id);
+      pingsChanged();
+    }
+    return e;
+  },
   "calendar:deleteEvent": (id: string) => calendar.deleteEvent(String(id)),
   "calendar:open": (url: string) => {
     if (/^https:\/\/(www\.|calendar\.)?google\.com\//.test(String(url))) void shell.openExternal(url);
