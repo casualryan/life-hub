@@ -38,6 +38,18 @@ function BackdropTrial({ endsAt, onSettings }: { endsAt: number; onSettings: (s:
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   useEffect(() => window.lifehub.on("backdrop:changed", (next: Settings) => setSettings(next)), []);
+  // Backdrop mode: a click on a program in the strip leaves Life Hub behind the other windows;
+  // a click anywhere else brings it to the front.
+  const backdrop = settings?.backdrop ?? false;
+  useEffect(() => {
+    if (!backdrop) return;
+    const down = (e: MouseEvent) => {
+      const onProgram = !!(e.target as Element | null)?.closest?.(".strip-app, .strip-icon, .strip-menu");
+      void (onProgram ? api.backdropStay() : api.backdropFront());
+    };
+    window.addEventListener("mousedown", down, true);
+    return () => window.removeEventListener("mousedown", down, true);
+  }, [backdrop]);
   const [showSettings, setShowSettingsAt] = useState<false | "main" | "calendar">(false);
   const setShowSettings = (open: boolean) => setShowSettingsAt(open ? "main" : false);
   const [tab, setTab] = useState<Tab>("home");
@@ -226,7 +238,7 @@ export function App() {
         {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}
       </div>
 
-      <AppsStrip iconsOnly={settings?.stripIcons ?? false} minHeight={settings?.backdrop ? settings.backdropGap : 0} />
+      <AppsStrip iconsOnly={settings?.stripIcons ?? false} minHeight={settings?.backdrop ? settings.backdropGap : 0} homeButton={settings?.backdrop ?? false} />
 
       {showSettings && settings && (
         <SettingsDialog settings={settings} startAt={showSettings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />

@@ -593,3 +593,6 @@ body.focus-body { background: #05070f; overflow: hidden; }
 .help-tip { display: none; position: absolute; z-index: 50; top: calc(100% + 8px); right: -6px; width: 300px; padding: 11px 13px; border-radius: 12px; background: #121a30; border: 1px solid var(--line-strong); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); color: var(--soft); font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; cursor: default; }
 .help:hover .help-tip, .help:focus .help-tip { display: block; }
 .staff-title .help-tip { right: auto; left: -6px; }
+
+.strip-home { flex: none; margin-left: auto; padding: 6px 14px; border-radius: 10px; border: 1px solid var(--accent-line); color: var(--accent); font-family: var(--display); font-weight: 650; font-size: 13.5px; }
+.strip-home:hover { background: var(--accent); color: var(--accent-ink); }

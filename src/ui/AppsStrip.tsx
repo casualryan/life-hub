@@ -4,7 +4,7 @@ import { api, type OpenAppInfo } from "./api.ts";
 const keyOf = (a: OpenAppInfo) => (a.hwnd ? `w${a.hwnd}` : `p${a.pid}`);
 
 /** A slim bar of the windows that are open in Windows; click one to switch to it. */
-export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; minHeight?: number }) {
+export function AppsStrip({ iconsOnly, minHeight = 0, homeButton = false }: { iconsOnly: boolean; minHeight?: number; homeButton?: boolean }) {
   const [apps, setApps] = useState<OpenAppInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -34,7 +34,7 @@ export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; mi
     return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
   }, [openGroup]);
 
-  if (!apps?.length) return null;
+  if (!apps?.length && !homeButton) return null;
   const go = async (a: OpenAppInfo) => {
     setError(null);
     setOpenGroup(null);
@@ -47,10 +47,13 @@ export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; mi
   };
   const icon = (a: OpenAppInfo, size: number) => (a.icon ? <img src={a.icon} alt="" width={size} height={size} /> : <span className="strip-dot" style={{ width: size, height: size, fontSize: size * 0.6 }} aria-hidden="true">{a.name[0]?.toUpperCase()}</span>);
 
+  // Backdrop mode: a button at the far end that brings Life Hub in front of everything.
+  const home = homeButton ? <button className="strip-home" title="Bring Life Hub in front of everything" onClick={() => api.backdropFront()}>Life Hub</button> : null;
+
   if (iconsOnly) {
     // One icon per program. With several windows, the icon opens a short list to pick from.
     const groups = new Map<string, OpenAppInfo[]>();
-    for (const a of apps) {
+    for (const a of apps ?? []) {
       const k = (a.path ?? a.name).toLowerCase();
       groups.set(k, [...(groups.get(k) ?? []), a]);
     }
@@ -79,6 +82,7 @@ export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; mi
           ))}
         </div>
         {error && <span className="strip-error" role="alert">{error}</span>}
+        {home}
       </nav>
     );
   }
@@ -86,7 +90,7 @@ export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; mi
     <nav className="apps-strip" aria-label="Open programs" ref={bar} style={minHeight ? { minHeight } : undefined}>
       <span className="strip-label">Open</span>
       <div className="strip-items">
-        {apps.map((a) => (
+        {(apps ?? []).map((a) => (
           <button key={keyOf(a)} className="strip-app" title={a.title} onClick={() => go(a)}>
             {icon(a, 16)}
             <span className="strip-title">{a.title}</span>
@@ -94,6 +98,7 @@ export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; mi
         ))}
       </div>
       {error && <span className="strip-error" role="alert">{error}</span>}
+      {home}
     </nav>
   );
 }

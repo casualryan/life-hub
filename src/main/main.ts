@@ -937,6 +937,8 @@ const handlers: Record<string, Handler> = {
     await setBackdrop(!!on);
     return getSettings();
   },
+  "backdrop:front": () => comeForward(),
+  "backdrop:stay": () => stayBehind(),
   "backdrop:confirm": () => {
     confirmBackdrop();
     return getSettings();
@@ -1022,6 +1024,7 @@ let tray: Tray | null = null;
 
 function showMain() {
   if (!mainWindow) return;
+  comeForward();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -1038,7 +1041,25 @@ const backdropLog: string[] = []; // what the automated test "did to Windows"
 (globalThis as any).lifehubBackdrop = backdropLog;
 const BACKDROP_OFF_KEYS = "Control+Alt+Shift+B";
 const BACKDROP_TRIAL_MS = Number(process.env.LIFEHUB_BACKDROP_TRIAL_MS) || 20_000;
-const HOLD_BEHIND = false;
+let held = false; // another program is in front and Life Hub is staying behind it
+let frontTimer: ReturnType<typeof setTimeout> | null = null;
+/** Lets Life Hub come to the front again. */
+function comeForward() {
+  if (frontTimer) clearTimeout(frontTimer);
+  frontTimer = null;
+  if (!held) return;
+  held = false;
+  try {
+    pin?.lift();
+  } catch {}
+}
+/** A click landed on a program in the strip: Life Hub stays where it is. */
+let stayUntil = 0;
+function stayBehind() {
+  if (frontTimer) clearTimeout(frontTimer);
+  frontTimer = null;
+  stayUntil = Date.now() + 500; // in case Windows reports the focus change just after the click
+}
 let backdropOn = false;
 let backdropTrialEnds: number | null = null;
 let backdropTrialTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1073,7 +1094,7 @@ async function windowsDo(what: "hide" | "show" | "keep"): Promise<void> {
 function makePin(win: BrowserWindow): BackPin {
   if (process.env.LIFEHUB_FAKE_APPS) {
     backdropLog.push("pin");
-    return { lift: () => void backdropLog.push("lift"), sink: () => void backdropLog.push("sink"), release: () => void backdropLog.push("release"), refusals: () => 0 };
+    return { hold: () => void backdropLog.push("hold"), lift: () => void backdropLog.push("lift"), sink: () => void backdropLog.push("sink"), release: () => void backdropLog.push("release"), refusals: () => 0 };
   }
   if (process.platform !== "win32") throw new Error("Backdrop mode works on Windows only.");
   return pinToBack(win);
@@ -1084,10 +1105,18 @@ async function syncBackdrop(): Promise<void> {
   const win = mainWindow;
   const want = backdropOn && !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   try {
-    // Life Hub is not held behind other windows (tried in v0.1.33: it then could never come forward).
-    // Clicking it brings it to the front like any window; the point of the mode is that Windows'
-    // taskbar stays out of the way, so Life Hub is what you see behind and beneath everything else.
-    if (want && !pin && HOLD_BEHIND) pin = makePin(win!);
+    // While another program is in front, Life Hub is held where it is, so that clicking a program in
+    // its strip does not bring all of Life Hub forward. Any other click, or switching to Life Hub
+    // some other way, lets it come to the front. If this PC cannot do the holding, the mode still
+    // works; Life Hub then simply comes forward on every click.
+    if (want && !pin) {
+      try {
+        pin = makePin(win!);
+      } catch {
+        pin = null;
+      }
+    }
+    if (!want) held = false;
     if (!want && pin) {
       pin.release();
       pin = null;
@@ -1144,9 +1173,16 @@ function confirmBackdrop() {
 }
 function watchBackdrop(win: BrowserWindow) {
   win.on("blur", () => {
-    if (!raised || !pin) return;
-    raised = false;
-    pin.sink();
+    if (frontTimer) clearTimeout(frontTimer);
+    frontTimer = null;
+    if (!pin || !taskbarHidden) return;
+    pin.hold();
+    held = true;
+  });
+  win.on("focus", () => {
+    // Focused again while held. If this was a click on a program in the strip, the window says so
+    // within a moment and Life Hub stays put; anything else (Alt+Tab, a click elsewhere) brings it forward.
+    if (held && !frontTimer && Date.now() > stayUntil) frontTimer = setTimeout(comeForward, 200);
   });
   for (const event of ["show", "hide", "minimize", "restore"] as const) win.on(event as any, () => void syncBackdrop());
   setInterval(() => {
@@ -1166,6 +1202,7 @@ async function backdropSelfTest(resultFile: string) {
     await wait(800);
     b.moveTop();
     const testPin = pinToBack(a, koffi);
+    testPin.hold(); // "stay where you are": a is behind b right now
     await wait(300);
     a.moveTop();
     a.focus();
@@ -1195,16 +1232,9 @@ async function backdropSelfTest(resultFile: string) {
 /** The overlay flip: in front and focused → tuck away; anything else → bring to front. */
 function toggleMain() {
   if (!mainWindow) return;
-  if (pin) {
-    // As the backdrop, the shortcut lifts Life Hub over everything, or lets it sink back.
-    if (raised && mainWindow.isFocused()) {
-      raised = false;
-      pin.sink();
-    } else {
-      raised = true;
-      pin.lift();
-      showMain();
-    }
+  if (held) {
+    comeForward();
+    showMain();
     return;
   }
   if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) mainWindow.minimize();

@@ -244,7 +244,7 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
               <input type="checkbox" checked={backdrop} onChange={async (e) => { setBackdropNote(null); setBackdrop(e.target.checked); onSaved(await api.backdropSet(e.target.checked)); }} />
               Backdrop mode: hide the Windows taskbar on the main screen, so Life Hub takes its place
             </label>
-            <p className="hint">Life Hub still comes to the front when you click it, like any window. Turning this on starts a 20-second trial that switches itself off unless you press Keep. Ctrl+Alt+Shift+B turns it off from anywhere. The taskbar returns while Life Hub is minimized or closed.</p>
+            <p className="hint">Clicking a program in the strip switches to it and leaves Life Hub behind; clicking anywhere else on Life Hub, or the "Life Hub" button at the end of the strip, brings it to the front. Turning this on starts a 20-second trial that switches itself off unless you press Keep. Ctrl+Alt+Shift+B turns it off from anywhere. The taskbar returns while Life Hub is minimized or closed.</p>
             {settings.backdropProblem && <div className="error" role="alert">{settings.backdropProblem}</div>}
             <div className="row wrap">
               <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdropNote("Done. The Windows taskbar has been told to show itself."); }} title="Use this if the Windows taskbar on your main screen has gone missing">Bring back the Windows taskbar</button>

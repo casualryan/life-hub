@@ -47,7 +47,9 @@ export interface PinnableWindow {
 export interface BackPin {
   /** Bring the window in front of everything and let it behave normally until `sink`. */
   lift(): void;
-  /** Send it to the back again and hold it there. */
+  /** Keep it wherever it is in the window order from now on (until `lift` or `release`). */
+  hold(): void;
+  /** Send it to the back and hold it there. */
   sink(): void;
   /** Stop holding it; the window goes back to normal. */
   release(): void;
@@ -55,7 +57,7 @@ export interface BackPin {
   refusals(): number;
 }
 
-/** Sends the window to the back and holds it there. Windows only; throws if the pieces are missing. */
+/** Gives control over whether Windows may reorder the window. Windows only; throws if the pieces are missing. */
 export function pinToBack(win: PinnableWindow, koffi: any = loadKoffi()): BackPin {
   const user32 = koffi.load("user32.dll");
   const SetWindowPos = user32.func("bool __stdcall SetWindowPos(void *hWnd, void *hWndInsertAfter, int X, int Y, int cx, int cy, uint32_t uFlags)");
@@ -83,6 +85,9 @@ export function pinToBack(win: PinnableWindow, koffi: any = loadKoffi()): BackPi
       holding = false;
       place(HWND_TOP);
     },
+    hold() {
+      holding = true;
+    },
     sink() {
       place(HWND_BOTTOM);
       holding = true;
@@ -93,7 +98,6 @@ export function pinToBack(win: PinnableWindow, koffi: any = loadKoffi()): BackPi
     },
     refusals: () => refused,
   };
-  pin.sink();
   return pin;
 }
 

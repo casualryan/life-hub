@@ -634,17 +634,30 @@ const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn(
 await page.getByLabel(/Backdrop mode/).check();
 const trial = page.getByRole("alertdialog", { name: "Keep backdrop mode?" });
 await trial.waitFor();
-await until(async () => (await windowsLog()).join() === "hide", "taskbar hidden");
+await until(async () => (await windowsLog()).join() === "pin,hide", "taskbar hidden");
 await shot("30-backdrop-trial.png");
 await trial.waitFor({ state: "detached", timeout: 8000 }); // nobody pressed Keep: it switches itself off
-await until(async () => (await windowsLog()).join() === "hide,show", "reverted by itself");
+await until(async () => (await windowsLog()).join() === "pin,hide,release,show", "reverted by itself");
 await page.getByText("Backdrop mode was not confirmed, so it switched itself off.").waitFor();
 assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), false);
 await page.getByLabel(/Backdrop mode/).check();
 await trial.getByRole("button", { name: "Keep backdrop mode" }).click();
 await trial.waitFor({ state: "detached" });
 assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), true);
-assert.ok(!(await windowsLog()).includes("pin"), "Life Hub is not held behind other windows");
+// Another program comes in front: Life Hub is held where it is. A click on a program in the strip keeps it there; a click elsewhere brings it forward.
+const mainWin = (code) => app.evaluate(({ BrowserWindow }, c) => { const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() === "Life Hub"); w.emit(c); }, code);
+await mainWin("blur");
+await until(async () => (await windowsLog()).at(-1) === "hold", "held when another program is in front");
+await mainWin("focus");
+await page.evaluate(() => window.lifehub.invoke("backdrop:stay")); // what a click on a strip icon sends
+await new Promise((r) => setTimeout(r, 500));
+assert.equal((await windowsLog()).at(-1), "hold", "a click on a program leaves Life Hub behind");
+await page.getByRole("button", { name: "Life Hub", exact: true }).waitFor();
+await page.getByRole("dialog", { name: "Settings" }).getByRole("heading", { name: "Overlay" }).click(); // a click that is not on a program
+await until(async () => (await windowsLog()).at(-1) === "lift", "a click elsewhere brings Life Hub forward");
+await mainWin("blur");
+await mainWin("focus"); // e.g. Alt+Tab: no click at all
+await until(async () => (await windowsLog()).filter((x) => x === "lift").length === 2, "switching to Life Hub brings it forward");
 await page.getByRole("button", { name: "Bring back the Windows taskbar" }).click();
 await page.getByText("The Windows taskbar has been told to show itself.").waitFor();
 assert.deepEqual((await windowsLog()).slice(-2), ["show", "show"]);
