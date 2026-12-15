@@ -122,6 +122,13 @@ export class Focus {
     return (this.db.prepare("SELECT * FROM focus_sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT ?").all(limit) as any[]).map((r) => ({ ...r, completed: !!r.completed }));
   }
 
+  /** Minutes focused between two moments, optionally on one project only (by name, any letter case). */
+  minutesBetween(from: Date, to: Date, project: string | null = null): number {
+    const rows = this.db.prepare("SELECT project, started_at, ended_at FROM focus_sessions WHERE ended_at IS NOT NULL AND started_at >= ? AND started_at < ?").all(from.toISOString(), to.toISOString()) as any[];
+    const want = project?.trim().toLowerCase();
+    return Math.round(rows.filter((r) => !want || String(r.project).trim().toLowerCase() === want).reduce((sum, r) => sum + (Date.parse(r.ended_at) - Date.parse(r.started_at)), 0) / 60_000);
+  }
+
   /** Minutes actually spent focusing since the given moment (stopped sessions count for the time they ran). */
   minutesSince(since: Date): number {
     const rows = this.db.prepare("SELECT started_at, ended_at FROM focus_sessions WHERE ended_at IS NOT NULL AND started_at >= ?").all(since.toISOString()) as any[];

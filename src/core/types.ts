@@ -132,6 +132,16 @@ export interface Settings {
   version: string;
   /** Open Life Hub when Windows starts. */
   startWithWindows: boolean;
+  /** What Windows reports: on, off, blocked (switched off in Task Manager), failed, or unavailable (not installed). */
+  startStatus: "on" | "off" | "blocked" | "failed" | "unavailable";
+  /** The last time Windows started Life Hub at sign-in. */
+  lastLoginStart: string | null;
+  pingSound: boolean;
+  /** Goal nudges stay quiet between these local times ("22:00", "08:00"). */
+  quietFrom: string;
+  quietTo: string;
+  /** The hour of the day (0 to 23) from which goal nudges may come. */
+  goalHour: number;
   /** The strip of open programs shows icons only, grouped per program. */
   stripIcons: boolean;
   /** Use Windows' true full-screen mode instead of a borderless window that covers the screen. */

@@ -39,7 +39,7 @@ const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "ke
 writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
 mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_BACKDROP_TRIAL_MS: "3000", LIFEHUB_FAKE_PROGRAMS: JSON.stringify([{ id: "a", name: "Steam", path: null, appId: null }, { id: "b", name: "Scrivener 3", path: null, appId: null }, { id: "c", name: "Uninstall Steam", path: null, appId: null }, { id: "d", name: "Calculator", path: null, appId: "x_1!App" }]), LIFEHUB_ADBLOCK_LISTS: mock.url.replace(/\/v1$/, "/adlist.txt"), LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_PING_TICK_MS: "700", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_BACKDROP_TRIAL_MS: "3000", LIFEHUB_FAKE_PROGRAMS: JSON.stringify([{ id: "a", name: "Steam", path: null, appId: null }, { id: "b", name: "Scrivener 3", path: null, appId: null }, { id: "c", name: "Uninstall Steam", path: null, appId: null }, { id: "d", name: "Calculator", path: null, appId: "x_1!App" }]), LIFEHUB_ADBLOCK_LISTS: mock.url.replace(/\/v1$/, "/adlist.txt"), LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -70,6 +70,7 @@ await dialog.getByRole("button", { name: "Download and install" }).click();
 await dialog.getByText(/Downloaded to .*Life-Hub-Setup-9\.9\.9\.exe/).waitFor();
 await dialog.getByRole("button", { name: "Close" }).click();
 
+const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } assert.fail(what); };
 const tab = (name) => page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name }).click();
 await shot("0-home-empty.png");
 await tab("Memory");
@@ -478,6 +479,92 @@ await box.press("Enter");
 await page.locator(".msg.assistant").filter({ hasText: "The report is in: Plan: my week around daily writing" }).waitFor();
 assert.ok(JSON.stringify(mock.state).includes("Write chapter 8") && JSON.stringify(mock.state).includes("Outline chapter 8") && !JSON.stringify(mock.state).includes("index cards"), "the ticked suggestions went to Google Calendar, the unticked one did not");
 
+// Reminders ring in Life Hub: a pop-up with Done and Snooze, and a Windows notification.
+await page.evaluate(() => window.lifehub.invoke("settings:set", { quietFrom: "00:00", quietTo: "00:00", goalHour: 0 })); // the test may run at night
+await tab("Calendar");
+const pad = (n) => String(n).padStart(2, "0");
+const localStamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const setReminder = async (title, when, repeat) => {
+  await page.getByRole("button", { name: "+ Reminder at a time" }).click();
+  const form = page.getByRole("group", { name: "New reminder" });
+  await form.getByLabel("Remind me to").fill(title);
+  await form.getByLabel("Reminder time").fill(localStamp(when));
+  if (repeat) await form.getByLabel("Repeats").selectOption(repeat);
+  await form.getByRole("button", { name: "Set reminder" }).click();
+  await form.waitFor({ state: "hidden" });
+};
+await setReminder("Stretch your legs", new Date(Date.now() - 60_000));
+const pingStack = page.getByRole("complementary", { name: "Reminders" });
+const stretch = pingStack.getByRole("group", { name: "Stretch your legs" });
+await stretch.waitFor();
+await until(async () => (await app.evaluate(() => globalThis.lifehubToasts ?? [])).includes("Stretch your legs"), "a Windows notification went out too");
+await shot("37-ping.png");
+await stretch.getByRole("button", { name: "Snooze" }).click();
+await stretch.getByRole("button", { name: "10 minutes" }).click();
+await stretch.waitFor({ state: "hidden" }); // gone until its new time
+// One that came due while Life Hub was not looking is shown as missed.
+await setReminder("Water the plants", new Date(Date.now() - 20 * 60_000), "weekly");
+await pingStack.getByText("While you were away").waitFor();
+const plants = pingStack.getByRole("group", { name: "Water the plants" });
+await plants.getByRole("button", { name: "Done" }).click();
+await plants.waitFor({ state: "hidden" });
+await page.waitForTimeout(1600);
+assert.equal(await pingStack.count(), 0, "a reminder that was dealt with does not ring again");
+assert.ok(mock.state && JSON.stringify(mock.state).includes("RRULE:FREQ=WEEKLY"), "a repeating reminder is one repeating event on Google Calendar");
+
+// Goals: a habit counted by hand, a deadline goal in steps, and pings when they are met.
+await tab("Goals");
+const goalsPage = page.locator(".goals");
+await goalsPage.getByRole("button", { name: "New goal" }).click();
+const newGoal = goalsPage.getByRole("region", { name: "New goal" });
+await newGoal.getByLabel("What is the goal?").fill("Run 2 times a week");
+await newGoal.getByLabel("How is it counted?").selectOption("count");
+await newGoal.getByLabel("Target").fill("2");
+await newGoal.getByRole("button", { name: "Save goal" }).click();
+const run = goalsPage.getByRole("region", { name: "Run 2 times a week" });
+await run.getByText("0 of 2 times this week").waitFor();
+await run.getByRole("button", { name: "Log one: Run 2 times a week" }).click();
+await run.getByText("1 of 2 times this week").waitFor();
+await run.getByRole("button", { name: "Log one: Run 2 times a week" }).click();
+await run.getByText("Met", { exact: true }).waitFor();
+const metPing = pingStack.getByRole("group", { name: "Goal met this week: Run 2 times a week" });
+await metPing.waitFor();
+await goalsPage.getByRole("button", { name: "New goal" }).click();
+await newGoal.getByLabel("What is the goal?").fill("Finish chapter 8");
+await newGoal.getByLabel("Something to reach by a date").check();
+await newGoal.getByLabel("How is it counted?").selectOption("steps");
+await newGoal.getByLabel("Deadline").fill(localStamp(new Date(Date.now() + 20 * 86_400_000)).slice(0, 10));
+await newGoal.getByRole("button", { name: "Save goal" }).click();
+const chapter = goalsPage.getByRole("region", { name: "Finish chapter 8" });
+await chapter.getByText("No steps yet · 20 days left").waitFor();
+for (const s of ["Outline", "Write it"]) {
+  await chapter.getByLabel("Add a step to Finish chapter 8").fill(s);
+  await chapter.getByLabel("Add a step to Finish chapter 8").press("Enter");
+  await chapter.getByText(s, { exact: true }).waitFor();
+}
+await chapter.getByRole("checkbox", { name: "Outline" }).click();
+await chapter.getByText("1 of 2 steps · 20 days left").waitFor();
+await shot("38-goals.png");
+await metPing.getByRole("button", { name: "OK" }).click();
+await metPing.waitFor({ state: "hidden" });
+await chapter.getByRole("checkbox", { name: "Write it" }).click();
+await pingStack.getByRole("group", { name: "Goal reached: Finish chapter 8" }).getByRole("button", { name: "OK" }).click();
+await chapter.waitFor({ state: "hidden" }); // finished goals leave the list
+await goalsPage.getByRole("button", { name: "Show finished goals" }).click();
+await chapter.getByText("Finished", { exact: true }).waitFor();
+await goalsPage.getByRole("button", { name: "Hide finished goals" }).click();
+// Petunia sets goals and sees how they are going; a repeating reminder is one thing, not many.
+await box.fill("goal: write 5 hours a week");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "Goal set: write 5 hours a week (" }).waitFor();
+await goalsPage.getByRole("region", { name: "write 5 hours a week" }).getByText(/of 5 h this week/).waitFor();
+await box.fill("how are my goals");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "You have 2 goals: Run 2 times a week, met; write 5 hours a week" }).waitFor();
+await box.fill("remind me every monday to take the bins out");
+await box.press("Enter");
+await until(() => (JSON.stringify(mock.state).match(/Take the bins out/g) ?? []).length === 1, "one repeating event for the bins");
+
 // Apps tab: installed programs, search, open, pin.
 await tab("Apps");
 const apps = page.locator(".apps");
@@ -676,7 +763,6 @@ assert.ok(!f.full && f.resizable && f.win.width < f.display.width, JSON.stringif
 assert.equal(await page.getByLabel(/Use classic full screen/).isChecked(), false);
 // Backdrop mode: a trial that reverts by itself unless kept; the shortcut lifts Life Hub instead of hiding it.
 const windowsLog = () => app.evaluate(() => globalThis.lifehubBackdrop.filter((x) => x !== "keep"));
-const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 100)); } assert.fail(what); };
 await page.getByLabel(/Backdrop mode/).check();
 const trial = page.getByRole("alertdialog", { name: "Keep backdrop mode?" });
 await trial.waitFor();

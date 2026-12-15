@@ -3,6 +3,7 @@ import ReactGridLayout, { useContainerWidth } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import { api, type Briefing, type Feed, type FocusState, type HomeState, type LayoutItem, type NewsResult, type StaffReport, type Weather, type WeatherPlace, type WritingProgress } from "./api.ts";
 import { TodayWidget } from "./Calendar.tsx";
+import { GoalsWidget } from "./Goals.tsx";
 import { Rich } from "./Rich.tsx";
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
   onOpenTidy: () => void;
   onOpenCalendar: () => void;
   onOpenFocus: () => void;
+  onOpenGoals: () => void;
   onOpenStaff: (reportId?: number) => void;
 }
 
@@ -73,6 +75,7 @@ function HomeGrid({ initial, ...props }: Props & { initial: HomeState }) {
     switch (id) {
       case "note": return <NoteWidget briefing={briefing} onOpenTidy={props.onOpenTidy} />;
       case "today": return <TodayWidget version={props.version} onOpenCalendar={props.onOpenCalendar} />;
+      case "goals": return <GoalsWidget version={props.version} onOpenGoals={props.onOpenGoals} />;
       case "focus": return <FocusWidget onOpenFocus={props.onOpenFocus} />;
       case "writing": return <WritingWidget />;
       case "advisor": return <AdvisorWidget onOpenStaff={props.onOpenStaff} />;

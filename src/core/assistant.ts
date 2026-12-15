@@ -1,5 +1,6 @@
 import { kvGet, kvSet, type Db } from "./db.ts";
 import { PLANNER_TOOLS, PLANNER_TOOL_NAMES, plannerPrompt, runPlannerTool, type Planner } from "./planner.ts";
+import { GOAL_TOOLS, GOAL_TOOL_NAMES, goalPrompt, runGoalTool } from "./goals.ts";
 import type { ChatModel, LlmMessage, ToolSpec } from "./llm.ts";
 import type { Memory } from "./memory.ts";
 import type { Changes } from "./changes.ts";
@@ -297,6 +298,7 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
     );
   }
   if (planner) lines.push(...plannerPrompt(planner));
+  if (planner?.goals) lines.push(...goalPrompt(planner.goals));
   if (focus) {
     const run = focus.running();
     lines.push(
@@ -427,7 +429,7 @@ export class Assistant {
     const model = this.getModel();
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const out = await model.complete(messages, [...TOOLS, ...(this.files ? FILE_TOOLS : []), ...(this.planner ? PLANNER_TOOLS : []), ...(this.focus ? FOCUS_TOOLS : []), ...(this.staff ? STAFF_TOOLS : [])]);
+      const out = await model.complete(messages, [...TOOLS, ...(this.files ? FILE_TOOLS : []), ...(this.planner ? PLANNER_TOOLS : []), ...(this.planner?.goals ? GOAL_TOOLS : []), ...(this.focus ? FOCUS_TOOLS : []), ...(this.staff ? STAFF_TOOLS : [])]);
       if (!out.toolCalls.length) {
         const assistant = this.store("assistant", out.content.trim() || "Done.", actions);
         return { user, assistant };
@@ -463,6 +465,7 @@ export class Assistant {
   }
 
   private async runTool(name: string, args: any, entryId: number, actions: Action[], ui?: UiContext): Promise<unknown> {
+    if (this.planner?.goals && GOAL_TOOL_NAMES.has(name)) return runGoalTool(name, args, this.planner.goals, this.changes, actions);
     if (this.planner && PLANNER_TOOL_NAMES.has(name)) return runPlannerTool(name, args, this.planner, this.changes, actions);
     switch (name) {
       case "ask_staff": {

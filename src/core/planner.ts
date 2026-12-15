@@ -1,13 +1,15 @@
 // Petunia's tools for tasks, reminders and calendar events, with undo for each.
 import type { Changes } from "./changes.ts";
 import { type CalEvent, type GoogleCalendar, NotConnected } from "./google.ts";
-import { localStamp, type Task, type Tasks } from "./tasks.ts";
+import { localStamp, REPEAT_TEXT, type Task, type Tasks } from "./tasks.ts";
 import type { ToolSpec } from "./llm.ts";
 import type { Action } from "./types.ts";
+import type { Goals } from "./goals.ts";
 
 export interface Planner {
   tasks: Tasks;
   calendar: GoogleCalendar;
+  goals?: Goals;
 }
 
 const WHEN = "Local time in the form 2026-12-15T15:00, or just a day (2026-12-15).";
@@ -22,6 +24,7 @@ export const PLANNER_TOOLS: ToolSpec[] = [
         title: { type: "string", description: "Short and self-explanatory, e.g. 'Get lunch before the dentist'." },
         due: { type: "string", description: "When it is due, if it has a deadline. " + WHEN },
         remind_at: { type: "string", description: "Exact local moment to pop up a reminder, e.g. 2026-12-15T13:00." },
+        repeat: { type: "string", enum: ["daily", "weekdays", "weekly", "monthly"], description: "Only for a reminder that repeats (\"every Monday at 9\"): remind_at is its first time." },
         notes: { type: "string" },
       },
       required: ["title"],
@@ -56,13 +59,13 @@ export const PLANNER_TOOLS: ToolSpec[] = [
     description: "Change an event on the user's Google Calendar (title, time, location, description). Get the id from list_events. Moving the start keeps the event's length unless you also give an end.",
     parameters: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, start: { type: "string" }, end: { type: "string" }, location: { type: "string" }, description: { type: "string" } }, required: ["id"] },
   },
-  { name: "delete_event", description: "Delete an event from the user's Google Calendar. Only when the user clearly asks. Get the id from list_events.", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "delete_event", description: "Delete an event from the user's Google Calendar. Only when the user clearly asks. Get the id from list_events. For a repeating event or reminder, the id deletes that one day; pass its series_id instead to stop all of them.", parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
 ];
 
 export const PLANNER_TOOL_NAMES = new Set(PLANNER_TOOLS.map((t) => t.name));
 
-const taskOut = (t: Task) => ({ id: t.id, title: t.title, notes: t.notes || undefined, due: localStamp(t.due), remind_at: localStamp(t.remind_at), done: !!t.done_at });
-const eventOut = (e: CalEvent) => ({ id: e.id, title: e.title, start: localStamp(e.start), end: e.allDay && e.end === e.start ? undefined : localStamp(e.end), location: e.location || undefined, description: e.description || undefined });
+const taskOut = (t: Task) => ({ id: t.id, title: t.title, notes: t.notes || undefined, due: localStamp(t.due), remind_at: localStamp(t.remind_at), repeats: t.repeat || undefined, done: !!t.done_at });
+const eventOut = (e: CalEvent) => ({ id: e.id, series_id: e.seriesId && e.seriesId !== e.id ? e.seriesId : undefined, repeats: e.seriesId ? true : undefined, title: e.title, start: localStamp(e.start), end: e.allDay && e.end === e.start ? undefined : localStamp(e.end), location: e.location || undefined, description: e.description || undefined });
 const eventInput = (e: CalEvent) => ({ title: e.title, start: e.start, end: e.end, location: e.location, description: e.description });
 
 const clock = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -77,9 +80,9 @@ function spanEnd(value: string): Date {
 }
 
 /** Puts a dated to-do or reminder on Google Calendar: a short notifying event, or an all-day one for a day without a time. */
-export async function addDatedToCalendar(p: Planner, input: { title?: string; notes?: string; due?: string | null; remind_at?: string | null }): Promise<CalEvent> {
+export async function addDatedToCalendar(p: Planner, input: { title?: string; notes?: string; due?: string | null; remind_at?: string | null; repeat?: string }): Promise<CalEvent> {
   const when = String(input.remind_at || input.due);
-  return p.calendar.createEvent({ title: input.title, start: when, description: input.notes ?? "", reminder: true });
+  return p.calendar.createEvent({ title: input.title, start: when, description: input.notes ?? "", reminder: true, repeat: input.repeat });
 }
 
 /** Teaches the undo system how to reverse planner changes. Call once at start-up. */
@@ -106,7 +109,7 @@ export async function runPlannerTool(name: string, args: any, p: Planner, change
         return { added: true, on_google_calendar: true, event: eventOut(e) };
       }
       const t = p.tasks.add(args);
-      const summary = `Added task: ${t.title}` + (t.remind_at ? ` (reminder ${clock(t.remind_at)})` : t.due ? ` (due ${whenText(t.due)})` : "");
+      const summary = `Added task: ${t.title}` + (t.remind_at ? ` (reminder ${clock(t.remind_at)}${t.repeat ? ", " + REPEAT_TEXT[t.repeat] : ""})` : t.due ? ` (due ${whenText(t.due)})` : "");
       actions.push({ type: "saved", summary, changeId: changes.record(summary, { kind: "custom", handler: "task_created", data: { id: t.id } }) });
       return { added: true, task: taskOut(t) };
     }
@@ -171,6 +174,8 @@ export function plannerPrompt(p: Planner): string[] {
     "Tasks, reminders and calendar:",
     "- Work out exact dates yourself from the current date and time above (\"Tuesday\" means the next Tuesday; \"at 3\" for an appointment means 15:00 unless it is clearly a morning thing). Ask with ask_user only when the day or am/pm is a real toss-up.",
     "- Things to do go in tasks or on the calendar, not in memory.",
+    "- A reminder that repeats (\"every Monday at 9 remind me to take the bins out\") is ONE add_task with remind_at at its first time and repeat set; never create one per week.",
+    "- When a reminder's time comes, Life Hub rings: a pop-up in Life Hub with Done and Snooze, a sound, and a Windows notification. Anything that came due while the computer was off is shown when Life Hub next starts.",
     `- The user has ${open} open ${open === 1 ? "to-do" : "to-dos"}; call list_tasks to see them.`,
   ];
   if (!p.calendar.connected) {

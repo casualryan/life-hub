@@ -1,5 +1,8 @@
 import { Notification, session } from "electron";
 import { Tasks } from "../core/tasks.ts";
+import { inQuietHours, MISSED_AFTER_MS, Pings, SNOOZES, snoozeUntil, type Snooze } from "../core/pings.ts";
+import { Goals, registerGoalUndo } from "../core/goals.ts";
+import { execFileSync } from "node:child_process";
 import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../core/focus.ts";
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { runPlannerTool, addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
@@ -102,6 +105,12 @@ function getSettings(): Settings {
     dictationModel: c.dictationModel,
     version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
+    startStatus: loginStatus(),
+    lastLoginStart: kvGet(db, "lastLoginStart") ?? null,
+    pingSound: kvGet(db, "pingSound") !== "0",
+    quietFrom: kvGet(db, "quietFrom") ?? "22:00",
+    quietTo: kvGet(db, "quietTo") ?? "08:00",
+    goalHour: goalHour(),
     stripIcons: kvGet(db, "stripIcons") === "1",
     classicFullscreen: classicFullscreen(),
     readerAdblock: kvGet(db, "readerAdblock") !== "0",
@@ -167,8 +176,16 @@ const serviceEmail = (): string => {
     return "";
   }
 };
-const planner = { tasks, calendar };
+const pings = new Pings(db);
+const goals = new Goals(db, {
+  focusMinutes: (from, to, project) => focus.minutesBetween(from, to, project),
+  words: (path) => writing.latestWords(path),
+  wordsBefore: (day, path) => writing.wordsBefore(day, path),
+});
+const goalFacts = (now: Date) => goals.views(now).map((g) => ({ title: g.title, kind: g.kind === "habit" ? `every ${g.period}` : `by ${g.deadline}`, progress: g.progress.text, state: g.progress.state, still_needed: g.progress.left || undefined }));
+const planner = { tasks, calendar, goals };
 registerPlannerUndo(changes, planner);
+registerGoalUndo(changes, goals);
 const calendarStatus = () => ({ mode: calendar.mode, serviceEmail: serviceEmail(), calendarId: kvGet(db, "googleCalendarId") || "", connected: calendar.connected, clientId: kvGet(db, "googleClientId") || "", hasSecret: !!readSecret("googleClientSecret") });
 const assistant = new Assistant(db, memory, changes, getModel, { plans, places: () => places().filter((p) => p.kind !== "pinned") }, planner, {
   projects: () => focus.projects(),
@@ -192,40 +209,59 @@ const assistant = new Assistant(db, memory, changes, getModel, { plans, places: 
   closePlan: (id) => staff.closePlan(id),
 });
 
-// Notifications for what is on Google Calendar: reminders at their moment, other timed events ten minutes ahead.
+// What is coming up on Google Calendar, kept fresh so pings can ring without asking Google every time.
 let upcoming: CalEvent[] = [];
+let firstLook = true;
 async function refreshUpcoming() {
   if (!calendar.connected) return void (upcoming = []);
   try {
-    upcoming = await calendar.listEvents(new Date(Date.now() - 15 * 60_000), new Date(Date.now() + 24 * 3600_000));
+    // The first look after starting also covers the time Life Hub was not running (up to a week),
+    // so reminders that came due meanwhile can be shown as missed.
+    const lastAlive = Number(kvGet(db, "lastAlive")) || Date.now();
+    const from = firstLook ? Math.max(Date.now() - 7 * 86_400_000, Math.min(lastAlive, Date.now() - 15 * 60_000)) : Date.now() - 15 * 60_000;
+    const found = await calendar.listEvents(new Date(from), new Date(Date.now() + 24 * 3600_000));
+    upcoming = firstLook ? found : [...upcoming.filter((e) => e.reminder && !found.some((f) => f.id === e.id) && Date.parse(e.start) < Date.now() - 15 * 60_000), ...found];
+    firstLook = false;
   } catch {
     // offline or signed out: keep what we had
   }
 }
-function showCalendarNotifications() {
-  let seen: string[] = [];
-  try {
-    seen = JSON.parse(kvGet(db, "notifiedEvents") || "[]");
-  } catch {}
-  const now = Date.now();
-  let changed = false;
+const goalHour = () => {
+  const n = Number(kvGet(db, "goalHour") ?? 17);
+  return Number.isFinite(n) ? Math.min(23, Math.max(0, n)) : 17;
+};
+let wordsCountedAt = 0;
+/** Turns everything whose moment has come into pings: task reminders, calendar reminders and events, goal nudges. */
+function collectPings(now = new Date()) {
+  const late = (at: number) => now.getTime() - at > MISSED_AFTER_MS;
+  for (const t of tasks.takeDueReminders(now)) {
+    const at = new Date(t.remind_at!);
+    pings.add({ key: `task:${t.id}@${t.remind_at}`, kind: "task", ref: t.id, title: t.title, body: t.notes, fireAt: at, missed: late(at.getTime()) });
+  }
   for (const e of upcoming) {
     if (e.allDay) continue;
     const start = new Date(e.start).getTime();
-    const at = e.reminder ? start : start - 10 * 60_000;
-    const key = `${e.id}@${e.start}`;
-    if (now < at || now > start + 10 * 60_000 || seen.includes(key)) continue;
-    seen.push(key);
-    changed = true;
-    if (Notification.isSupported()) {
+    const key = `event:${e.id}@${e.start}`;
+    if (e.reminder) {
+      if (now.getTime() >= start) pings.add({ key, kind: "event", ref: e.id, title: e.title, body: e.description || "", fireAt: new Date(start), missed: late(start) });
+    } else if (now.getTime() >= start - 10 * 60_000 && now.getTime() <= start + 10 * 60_000) {
       const clock = new Date(e.start).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-      const n = new Notification({ title: e.reminder ? "Reminder" : `At ${clock}`, body: e.title + (e.location ? "\n" + e.location : ""), icon: trayIcon(64) });
-      n.on("click", () => showMain());
-      n.show();
+      pings.add({ key, kind: "event", ref: e.id, title: e.title, body: `Starts at ${clock}` + (e.location ? ` · ${e.location}` : ""), fireAt: new Date(start - 10 * 60_000) });
     }
-    mainWindow?.webContents.send("reminder", e.title);
   }
-  if (changed) kvSet(db, "notifiedEvents", JSON.stringify(seen.slice(-200)));
+  // Goal nudges keep to quiet hours; reminders you set for a time always ring.
+  if (!inQuietHours(now, kvGet(db, "quietFrom") ?? "22:00", kvGet(db, "quietTo") ?? "08:00")) {
+    for (const n of goals.nudges(now, { hour: goalHour() })) {
+      if (pings.has(n.key)) continue;
+      pings.closeFor("goal", n.goalId, now); // one open ping per goal: the newest
+      pings.add({ key: n.key, kind: "goal", ref: n.goalId, title: n.title, body: n.body, fireAt: now });
+    }
+  }
+  // Word-count goals need fresh counts now and then.
+  if (now.getTime() - wordsCountedAt > 30 * 60_000 && goals.list().some((g) => g.measure === "words")) {
+    wordsCountedAt = now.getTime();
+    void writing.progress().catch(() => {});
+  }
 }
 
 // ---- focus sessions ------------------------------------------------------------
@@ -451,11 +487,17 @@ const homeState = () => ({ layout: home.layout(), widgets: WIDGETS });
 
 // ---- staff ----------------------------------------------------------------------
 
-const staff = new Staff(db, { memory, getModel, focus, tasks, calendar, files: { plans, places: () => places().filter((p) => p.kind !== "pinned") } });
+const staff = new Staff(db, { memory, getModel, focus, tasks, calendar, goals: goalFacts, files: { plans, places: () => places().filter((p) => p.kind !== "pinned") } });
 const staffState = () => ({ members: STAFF, reports: staff.reports().map(({ content: _c, ...r }) => r), working: staff.working(), unread: staff.unread(), schedule: staff.schedule(), nextReview: staff.nextReview()?.toISOString() ?? null });
 const staffChanged = () => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send("staff:changed");
 };
+/** Runs a change to the goals, then lets a goal that was just met say so straight away. */
+function goalChanged<T>(change: () => T): T {
+  const out = change();
+  setTimeout(showReminders, 200);
+  return out;
+}
 async function runPlan(input: { request?: string; sessionId?: number; reportId?: number; answer?: string }): Promise<PlanTurn> {
   const job = staff.plan(input);
   staffChanged();
@@ -495,18 +537,31 @@ async function weeklyReviewIfDue(): Promise<void> {
   }
 }
 
+/** Rings for everything that has just come due: a Windows notification, and the pop-up in Life Hub. */
 function showReminders() {
-  showCalendarNotifications();
-  for (const t of tasks.takeDueReminders()) {
-    if (Notification.isSupported()) {
-      const n = new Notification({ title: "Reminder", body: t.title + (t.notes ? "\n" + t.notes : ""), icon: trayIcon(64) });
-      n.on("click", () => showMain());
-      n.show();
-    }
-    mainWindow?.webContents.send("reminder", t.title);
-    mainWindow?.webContents.send("data:changed");
+  const now = new Date();
+  try {
+    collectPings(now);
+  } catch (e) {
+    console.error("pings", e);
   }
+  if (now.getTime() - (Number(kvGet(db, "lastAlive")) || 0) > 60_000) kvSet(db, "lastAlive", String(now.getTime()));
+  const fresh = pings.takeFresh(now);
+  if (!fresh.length) return;
+  const toast = (title: string, body: string) => {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, icon: trayIcon(64) });
+    n.on("click", () => showMain());
+    n.show();
+  };
+  const missed = fresh.filter((p) => p.missed);
+  for (const p of fresh.filter((p) => !p.missed)) toast(p.kind === "goal" ? p.title : p.kind === "event" && p.body.startsWith("Starts at") ? "Coming up" : "Reminder", p.kind === "goal" ? p.body : p.title + (p.body ? "\n" + p.body : ""));
+  if (missed.length) toast("While you were away", missed.slice(0, 4).map((p) => p.title).join("\n") + (missed.length > 4 ? `\nand ${missed.length - 4} more` : ""));
+  (globalThis as any).lifehubToasts = [...((globalThis as any).lifehubToasts ?? []), ...fresh.map((p) => p.title)];
+  mainWindow?.webContents.send("pings:changed", { ring: kvGet(db, "pingSound") !== "0" });
+  mainWindow?.webContents.send("data:changed");
 }
+const pingsChanged = () => mainWindow?.webContents.send("pings:changed", { ring: false });
 const tidy = new Tidy(db, memory, changes, getModel);
 
 /** Where backups and exports go. Pointing it inside a cloud-synced folder gives off-computer copies. */
@@ -700,6 +755,9 @@ const handlers: Record<string, Handler> = {
       if (typeof s.readerDark === "boolean") kvSet(db, "readerDark", s.readerDark ? "1" : "0");
       reader?.webContents.reload(); // an open page picks the change up straight away
     }
+    if (typeof s.pingSound === "boolean") kvSet(db, "pingSound", s.pingSound ? "1" : "0");
+    for (const k of ["quietFrom", "quietTo"] as const) if (typeof s[k] === "string" && /^\d{1,2}:\d{2}$/.test(s[k])) kvSet(db, k, s[k]);
+    if (Number.isFinite(Number(s.goalHour)) && s.goalHour !== undefined && s.goalHour !== null) kvSet(db, "goalHour", String(Math.min(23, Math.max(0, Math.round(Number(s.goalHour))))));
     if (typeof s.startWithWindows === "boolean") {
       kvSet(db, "startWithWindows", s.startWithWindows ? "1" : "0");
       applyLoginItem();
@@ -905,8 +963,56 @@ const handlers: Record<string, Handler> = {
     }
     return tasks.add(input ?? {});
   },
-  "tasks:update": (id: number, patch) => tasks.update(Number(id), patch ?? {}),
-  "tasks:remove": (id: number) => tasks.remove(Number(id)),
+  "tasks:update": (id: number, patch) => {
+    const t = tasks.update(Number(id), patch ?? {});
+    if (t.done_at) {
+      pings.closeFor("task", t.id);
+      pingsChanged();
+    }
+    return t;
+  },
+  "tasks:remove": (id: number) => {
+    tasks.remove(Number(id));
+    pings.closeFor("task", Number(id));
+    pingsChanged();
+  },
+  "pings:list": () => pings.open(),
+  "pings:done": (id: number) => {
+    const p = pings.get(Number(id));
+    if (!p) return pings.open();
+    // Done on a one-off reminder ticks its task off; a repeating one just waits for next time.
+    const t = p.kind === "task" ? tasks.get(Number(p.ref)) : null;
+    if (t && !t.repeat && !t.done_at) tasks.update(t.id, { done: true });
+    pings.close(p.id);
+    mainWindow?.webContents.send("data:changed");
+    return pings.open();
+  },
+  "pings:snooze": (id: number, choice: Snooze) => {
+    if (!SNOOZES.includes(choice)) throw new Error("Unknown snooze.");
+    pings.snooze(Number(id), snoozeUntil(choice));
+    return pings.open();
+  },
+  "goals:list": async (includeDone?: boolean) => {
+    if (goals.list().some((g) => g.measure === "words") && Date.now() - wordsCountedAt > 60_000) {
+      wordsCountedAt = Date.now();
+      await writing.progress().catch(() => {});
+    }
+    return goals.views(new Date(), { includeDone: !!includeDone });
+  },
+  "goals:options": () => ({ projects: focus.projects().map((p) => p.name), pieces: writing.tracked() }),
+  "goals:add": (input) => goalChanged(() => goals.add(input ?? {})),
+  "goals:update": (id: number, patch) => goalChanged(() => goals.update(Number(id), patch ?? {})),
+  "goals:remove": (id: number) => goalChanged(() => {
+    goals.remove(Number(id));
+    pings.closeFor("goal", Number(id));
+  }),
+  "goals:log": (id: number, amount?: number) => goalChanged(() => goals.log(Number(id), amount === undefined ? 1 : Number(amount))),
+  "goals:step": (req: { goalId?: number; title?: string; stepId?: number; done?: boolean; remove?: boolean }) =>
+    goalChanged(() => {
+      if (req?.stepId && req.remove) goals.removeStep(Number(req.stepId));
+      else if (req?.stepId) goals.setStep(Number(req.stepId), !!req.done);
+      else goals.addStep(Number(req?.goalId), String(req?.title ?? ""));
+    }),
   "calendar:status": () => calendarStatus(),
   "calendar:setClient": (c: { clientId: string; clientSecret?: string }) => {
     kvSet(db, "googleClientId", String(c.clientId ?? "").trim());
@@ -1336,7 +1442,23 @@ async function backdropSelfTest(resultFile: string) {
     a.moveTop();
     await wait(600);
     out.freeAfterRelease = !behind();
-    out.ok = out.heldBehind === true && out.behindWithMenuOpen === true && out.liftedInFront === true && out.sunkBehind === true && out.freeAfterRelease === true;
+    // Start with Windows: register, and check what Windows' own registry then says.
+    const run = () => {
+      try {
+        return execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", LOGIN_NAME], { encoding: "utf8" });
+      } catch {
+        return "";
+      }
+    };
+    kvSet(db, "startWithWindows", "1");
+    applyLoginItem();
+    out.startupStatus = loginStatus();
+    out.startupRegistry = run().trim();
+    kvSet(db, "startWithWindows", "0");
+    applyLoginItem();
+    out.startupRemoved = run().trim() === "" && loginStatus() === "off";
+    const startupOk = out.startupStatus === "on" && String(out.startupRegistry).includes(process.execPath) && String(out.startupRegistry).includes(LOGIN_ARG) && out.startupRemoved === true;
+    out.ok = startupOk && out.heldBehind === true && out.behindWithMenuOpen === true && out.liftedInFront === true && out.sunkBehind === true && out.freeAfterRelease === true;
   } catch (e) {
     out.ok = false;
     out.error = String((e as Error).stack ?? e);
@@ -1409,9 +1531,31 @@ function registerHotkeys() {
   hotkeyProblem = problems.length ? problems.join(" ") : null;
 }
 
+const LOGIN_ARG = "--at-login";
+const LOGIN_NAME = "Life Hub";
+/** Asks Windows to start Life Hub when you sign in (or to stop doing so). */
 function applyLoginItem() {
   // Only the installed app registers itself; a development run must not.
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: kvGet(db, "startWithWindows") === "1" });
+  if (!app.isPackaged) return;
+  try {
+    // Earlier versions registered under a different name; that entry goes, so there is only ever one.
+    app.setLoginItemSettings({ openAtLogin: false });
+    app.setLoginItemSettings({ openAtLogin: kvGet(db, "startWithWindows") === "1", name: LOGIN_NAME, path: process.execPath, args: [LOGIN_ARG], enabled: true });
+  } catch (e) {
+    console.error("login item", e);
+  }
+}
+/** What Windows itself says about starting Life Hub at sign-in. */
+function loginStatus(): "on" | "off" | "blocked" | "failed" | "unavailable" {
+  if (!app.isPackaged || process.platform !== "win32") return "unavailable";
+  const want = kvGet(db, "startWithWindows") === "1";
+  try {
+    const item = app.getLoginItemSettings({ path: process.execPath, args: [LOGIN_ARG] }).launchItems?.find((i) => i.name === LOGIN_NAME);
+    if (!item) return want ? "failed" : "off";
+    return !want ? "off" : item.enabled ? "on" : "blocked";
+  } catch {
+    return want ? "failed" : "off";
+  }
 }
 
 function createTray() {
@@ -1548,13 +1692,16 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     registerHotkeys();
     applyLoginItem();
+    if (process.argv.includes(LOGIN_ARG)) kvSet(db, "lastLoginStart", new Date().toISOString());
+    pings.prune();
     void memory.backfillEmbeddings();
     setTimeout(() => void tidyIfDue(), 60_000);
     setTimeout(backupIfDue, 30_000);
     void refreshUpcoming();
     setInterval(() => void refreshUpcoming(), 5 * 60_000);
-    setTimeout(showReminders, 5_000);
-    setInterval(showReminders, 20_000);
+    const tick = Number(process.env.LIFEHUB_PING_TICK_MS) || 20_000;
+    setTimeout(showReminders, Math.min(5_000, tick));
+    setInterval(showReminders, tick);
     setTimeout(() => void weeklyReviewIfDue(), 90_000);
     setInterval(() => void weeklyReviewIfDue(), 10 * 60_000);
     setInterval(() => {

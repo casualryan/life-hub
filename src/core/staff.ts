@@ -103,6 +103,8 @@ export interface StaffDeps {
   focus?: Focus;
   tasks?: Tasks;
   calendar?: GoogleCalendar;
+  /** The user's goals and how they are going, as plain facts for the Advisor and the Planner. */
+  goals?: (now: Date) => { title: string; kind: string; progress: string; state: string; still_needed?: string }[];
   files?: { plans: FilePlans; places: () => { name: string; path: string }[] };
 }
 
@@ -447,7 +449,7 @@ export class Staff {
       title: `Weekly review, ${now.toLocaleDateString(undefined, { month: "long", day: "numeric" })}`,
       request: asked,
       system: ADVISOR_PROMPT,
-      user: `Today is ${now.toDateString()}.${asked ? ` The user asked: "${asked}". Cover that within the review.` : ""}\n\nThe week:\n${JSON.stringify(digest)}`,
+      user: `Today is ${now.toDateString()}.${asked ? ` The user asked: "${asked}". Cover that within the review.` : ""}${this.deps.goals?.(now).length ? `\n\nThe user's goals and where they stand (say how each is going, and what would get a lagging one back on pace):\n${JSON.stringify(this.deps.goals(now))}` : ""}\n\nThe week:\n${JSON.stringify(digest)}`,
       tools: MEMORY_TOOLS,
     };
   }
@@ -545,7 +547,7 @@ export class Staff {
       title: `Plan: ${clip(asked, 70)}`,
       request: asked,
       system: PLANNER_PROMPT,
-      user: `Today is ${today}; the time is ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}.\n\nPlan this: ${asked}\n\nWhat is already there:\n${JSON.stringify({ open_tasks: open, calendar_next_two_weeks: coming, projects })}`,
+      user: `Today is ${today}; the time is ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}.\n\nPlan this: ${asked}\n\nWhat is already there:\n${JSON.stringify({ open_tasks: open, calendar_next_two_weeks: coming, projects, goals: this.deps.goals?.(now) ?? [] })}`,
       tools: [...MEMORY_TOOLS, ...PLAN_TOOLS],
     };
   }

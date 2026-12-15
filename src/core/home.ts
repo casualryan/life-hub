@@ -20,6 +20,7 @@ export const WIDGETS: WidgetInfo[] = [
   { id: "note", name: "Petunia's note", description: "A short note from Petunia about what you have been up to, written once a day.", w: 8, h: 3, minW: 3, minH: 2 },
   { id: "today", name: "Today", description: "Today's calendar events, reminders and tasks that are due.", w: 4, h: 6, minW: 3, minH: 3 },
   { id: "focus", name: "Focus", description: "Start a focus session with one click, and see your focus time this week.", w: 4, h: 6, minW: 3, minH: 3 },
+  { id: "goals", name: "Goals", description: "Your goals, with how far along each one is and whether you are on pace.", w: 4, h: 5, minW: 3, minH: 3 },
   { id: "writing", name: "Writing progress", description: "Word counts for the Scrivener projects or documents you pick, with today's and this week's change.", w: 4, h: 4, minW: 3, minH: 3 },
   { id: "advisor", name: "From the Advisor", description: "The suggestions from your latest weekly review.", w: 6, h: 6, minW: 3, minH: 3 },
   { id: "weather", name: "Weather", description: "Now and the next few days for a place you choose.", w: 4, h: 5, minW: 3, minH: 3, online: true },

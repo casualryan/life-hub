@@ -47,7 +47,7 @@ function TaskRow({ t, onChanged }: { t: Task; onChanged: () => void }) {
         {t.notes && <div className="task-notes">{t.notes}</div>}
         <div className="task-meta">
           {day && <span className={overdue ? "overdue" : ""}>{overdue ? "Overdue · " : "Due "}{day.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}{taskTime(t) ? `, ${taskTime(t)}` : ""}</span>}
-          {t.remind_at && !t.done_at && <span>{t.notified ? "Reminded " : "Reminder "}{new Date(t.remind_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>}
+          {t.remind_at && !t.done_at && <span>{t.notified ? "Reminded " : "Reminder "}{new Date(t.remind_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{t.repeat ? `, ${{ daily: "every day", weekdays: "every weekday", weekly: "every week", monthly: "every month" }[t.repeat]}` : ""}</span>}
         </div>
       </div>
       <button className="ghost task-x" aria-label={`Remove: ${t.title}`} title="Remove" onClick={async () => { await api.taskRemove(t.id); onChanged(); }}>×</button>
@@ -169,6 +169,11 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [newTask, setNewTask] = useState("");
+  const [reminding, setReminding] = useState(false);
+  const [remTitle, setRemTitle] = useState("");
+  const [remAt, setRemAt] = useState("");
+  const [remRepeat, setRemRepeat] = useState("");
+  const [remError, setRemError] = useState<string | null>(null);
   const { tasks, reload } = useTasks(version, showDone);
 
   const todayKey = dayKey(new Date());
@@ -203,6 +208,18 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
     const now = new Date();
     setSelectedDay(n === 0 ? dayKey(now) : dayKey(new Date(now.getFullYear(), now.getMonth() + n, 1)));
     setOpenEvent(null);
+  };
+  const addReminder = async () => {
+    setRemError(null);
+    try {
+      await api.taskAdd({ title: remTitle, remind_at: remAt, ...(remRepeat ? { repeat: remRepeat } : {}) });
+      setRemTitle("");
+      setRemRepeat("");
+      setReminding(false);
+      changed();
+    } catch (e) {
+      setRemError((e as Error).message);
+    }
   };
   const addTask = async () => {
     if (!newTask.trim()) return;
@@ -296,6 +313,22 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
           <h2>{status.connected ? "To-do list" : "Tasks and reminders"}</h2>
           {status.connected && <div className="hint">Anything with a date goes on your Google Calendar. This list is for things without one.</div>}
           <input className="task-add" aria-label="Add a task" placeholder={selectedDay === todayKey ? "Add a to-do, then Enter" : `Add to ${pickedDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${status.connected ? " on Google Calendar" : ""}, then Enter`} value={newTask} onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void addTask()} />
+          {reminding ? (
+            <div className="reminder-form" role="group" aria-label="New reminder">
+              <input autoFocus aria-label="Remind me to" placeholder="Remind me to…" value={remTitle} onChange={(e) => setRemTitle(e.target.value)} />
+              <div className="row wrap">
+                <input type="datetime-local" aria-label="Reminder time" value={remAt} onChange={(e) => setRemAt(e.target.value)} />
+                <select aria-label="Repeats" value={remRepeat} onChange={(e) => setRemRepeat(e.target.value)}>
+                  <option value="">Once</option><option value="daily">Every day</option><option value="weekdays">Every weekday</option><option value="weekly">Every week</option><option value="monthly">Every month</option>
+                </select>
+              </div>
+              {remError && <div className="error" role="alert">{remError}</div>}
+              <div className="row">
+                <button className="primary" disabled={!remTitle.trim() || !remAt} onClick={addReminder}>Set reminder</button>
+                <button className="ghost" onClick={() => setReminding(false)}>Cancel</button>
+              </div>
+            </div>
+          ) : <button className="ghost outlined reminder-new" onClick={() => { setRemAt(`${selectedDay}T09:00`); setReminding(true); }}>+ Reminder at a time</button>}
           {tasks.length === 0 && <div className="agenda-empty">No tasks. Add one above, or tell Petunia "remind me to…".</div>}
           {tasks.map((t) => <TaskRow key={t.id} t={t} onChanged={changed} />)}
           <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? "Hide finished" : "Show finished"}</button>

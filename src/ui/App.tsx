@@ -7,14 +7,16 @@ import { Reader } from "./Reader.tsx";
 import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { AppsView } from "./Apps.tsx";
+import { GoalsView } from "./Goals.tsx";
+import { Pings } from "./Pings.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
 import { HomeView } from "./Home.tsx";
 import { MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
-const TABS = ["home", "memory", "files", "calendar", "apps", "focus", "staff"] as const;
+const TABS = ["home", "memory", "files", "calendar", "goals", "apps", "focus", "staff"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps", focus: "Focus", staff: "Staff" };
+const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", goals: "Goals", apps: "Apps", focus: "Focus", staff: "Staff" };
 
 /** What the Memory tab is showing. */
 type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "tidy" };
@@ -224,12 +226,13 @@ export function App() {
         )}
 
         <main className="main" key={tab}>
-          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} onOpenCalendar={() => setTab("calendar")} onOpenFocus={() => setTab("focus")} onOpenStaff={(id) => { setTab("staff"); if (id) setOpenReport(id); }} />}
+          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} onOpenCalendar={() => setTab("calendar")} onOpenFocus={() => setTab("focus")} onOpenGoals={() => setTab("goals")} onOpenStaff={(id) => { setTab("staff"); if (id) setOpenReport(id); }} />}
           {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
           {tab === "files" && <FilesView onContext={onFileContext} version={version} onAskEditor={(path) => { setEditorFile(path); setTab("staff"); }} />}
           {tab === "calendar" && <CalendarView version={version} onChanged={refresh} onOpenSettings={() => setShowSettingsAt("calendar")} />}
+          {tab === "goals" && <GoalsView version={version} onChanged={refresh} />}
           {tab === "focus" && <FocusView />}
           {tab === "staff" && <StaffView editorFile={editorFile} setEditorFile={setEditorFile} openReport={openReport} onOpened={reportOpened} />}
           {tab === "apps" && <AppsView />}
@@ -237,6 +240,8 @@ export function App() {
 
         {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}
       </div>
+
+      <Pings onOpenGoals={() => setTab("goals")} />
 
       <AppsStrip iconsOnly={settings?.stripIcons ?? false} minHeight={settings?.backdrop ? settings.backdropGap : 0} homeButton={settings?.backdrop ?? false} />
 

@@ -68,6 +68,21 @@ export class Writing {
     this.db.prepare("DELETE FROM writing_counts WHERE path = ?").run(path);
   }
 
+  /** The latest recorded word count of one tracked piece, or of all of them together. Null when nothing is recorded. */
+  latestWords(path: string | null = null): number | null {
+    return this.sum(path, (p) => this.db.prepare("SELECT words FROM writing_counts WHERE path = ? ORDER BY day DESC LIMIT 1").get(p) as { words: number } | undefined);
+  }
+
+  /** The word count as it stood before the given day (or when tracking began, if that was later). */
+  wordsBefore(day: string, path: string | null = null): number | null {
+    return this.sum(path, (p) => (this.db.prepare("SELECT words FROM writing_counts WHERE path = ? AND day < ? ORDER BY day DESC LIMIT 1").get(p, day) ?? this.db.prepare("SELECT words FROM writing_counts WHERE path = ? ORDER BY day ASC LIMIT 1").get(p)) as { words: number } | undefined);
+  }
+
+  private sum(path: string | null, read: (path: string) => { words: number } | undefined): number | null {
+    const rows = (path ? [path] : this.tracked()).map(read).filter((r) => r !== undefined);
+    return rows.length ? rows.reduce((n, r) => n + r!.words, 0) : null;
+  }
+
   /** Counts every tracked piece now, records today's number, and works out the changes. */
   async progress(now = new Date()): Promise<WritingProgress[]> {
     const today = dayKey(now);

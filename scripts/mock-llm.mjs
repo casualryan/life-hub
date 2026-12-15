@@ -29,6 +29,9 @@ export function fakeChat(body) {
   if (last.role === "tool") {
     const data = JSON.parse(last.content);
     if (data.asked) return reply("");
+    if (data.added && data.goal) return reply(`Goal set: ${data.goal.title} (${data.goal.progress}).`);
+    if (data.logged && data.goal) return reply(`Logged. ${data.goal.progress}.`);
+    if (data.goals) return data.goals.length && body.wantsLog ? reply("") : reply(`You have ${data.goals.length} goals: ${data.goals.map((g) => `${g.title}, ${g.state}`).join("; ")}.`);
     if (data.planner_needs_answers) return reply("The Planner asks:\n" + data.questions.map((q, i) => `${i + 1}. ${q}`).join("\n"));
     if (data.proposed) return reply(`## The plan\n\n1. Outline chapter 8 on Saturday.\n2. Write for an hour on Sunday at 10.\n\n## Why this way\n\nShort sessions, first step soon. ${data.so_far} suggestions.`);
     if (data.error) return reply("Problem: " + data.error);
@@ -121,6 +124,9 @@ export function fakeChat(body) {
   const home = /The user's folders: .*?Home = (.+?)(?:;|\.\n|\.$)/m.exec(instructions)?.[1];
   if (/scrivener project/i.test(text) && home) return reply("", call("read_file", { path: home + (home.includes("\\") ? "\\" : "/") + ["Stories", "Rock Hero.scriv"].join(home.includes("\\") ? "\\" : "/") }));
   if (/^my answers: /i.test(text)) return reply("", call("ask_staff", { staff: "planner", request: text.replace(/^my answers: /i, "") }));
+  if (/^goal: write (\d+) hours a week/i.test(text)) return reply("", call("add_goal", { title: text.replace(/^goal: /i, ""), kind: "habit", measure: "focus", target: Number(/(\d+)/.exec(text)[1]), period: "week" }));
+  if (/^how are my goals/i.test(text)) return reply("", call("list_goals", {}));
+  if (/^remind me every monday/i.test(text)) return reply("", call("add_task", { title: "Take the bins out", remind_at: "2027-01-04T09:00", repeat: "weekly" }));
   if (/^plan /i.test(text)) return reply("", call("ask_staff", { staff: "planner", request: text.replace(/^plan /i, "") }));
   if (/^research /i.test(text)) return reply("", call("ask_staff", { staff: "researcher", request: text.replace(/^research /i, "") }));
   if (/how was my week/i.test(text)) return reply("", call("ask_staff", { staff: "advisor", request: "Review my week" }));

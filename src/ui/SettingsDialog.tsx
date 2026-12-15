@@ -11,6 +11,7 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [dictationModel, setDictationModel] = useState(settings.dictationModel);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
   const [stripIcons, setStripIcons] = useState(settings.stripIcons);
+  const [pingSound, setPingSound] = useState(settings.pingSound);
   const [classicFullscreen, setClassicFullscreen] = useState(settings.classicFullscreen);
   const [readerAdblock, setReaderAdblock] = useState(settings.readerAdblock);
   const [readerDark, setReaderDark] = useState(settings.readerDark);
@@ -225,6 +226,28 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
             </label>
           </div>
 
+          <h3>Reminders and goals</h3>
+          <p className="hint">Reminders ring at their time with a pop-up in Life Hub and a Windows notification. Goal nudges are gentler: at most one per goal per day, from the hour you pick, and never in quiet hours.</p>
+          <div className="form">
+            <label className="check">
+              <input type="checkbox" checked={pingSound} onChange={(e) => { setPingSound(e.target.checked); void api.setSettings({ pingSound: e.target.checked }).then(onSaved); }} />
+              Play a sound with reminders
+            </label>
+            <div className="row wrap">
+              <label>Goal nudges from
+                <select aria-label="Goal nudges from" value={settings.goalHour} onChange={(e) => void api.setSettings({ goalHour: Number(e.target.value) }).then(onSaved)}>
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{new Date(2020, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</option>)}
+                </select>
+              </label>
+              <label>Quiet from
+                <input type="time" aria-label="Quiet hours start" value={settings.quietFrom} onChange={(e) => e.target.value && void api.setSettings({ quietFrom: e.target.value }).then(onSaved)} />
+              </label>
+              <label>until
+                <input type="time" aria-label="Quiet hours end" value={settings.quietTo} onChange={(e) => e.target.value && void api.setSettings({ quietTo: e.target.value }).then(onSaved)} />
+              </label>
+            </div>
+          </div>
+
           <h3>Overlay</h3>
           <p className="hint">These shortcuts work from anywhere in Windows, even while another program is in front. Closing the window keeps Life Hub running next to the clock; right-click its icon there to quit.</p>
           <div className="form">
@@ -232,6 +255,9 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
               <input type="checkbox" checked={startWithWindows} onChange={(e) => { setStartWithWindows(e.target.checked); void saveOverlay({ startWithWindows: e.target.checked }); }} />
               Open Life Hub when Windows starts
             </label>
+            {startWithWindows && settings.startStatus === "on" && <p className="hint" role="status">Windows confirms Life Hub is on its start-up list.{settings.lastLoginStart ? ` It last started Life Hub at sign-in on ${new Date(settings.lastLoginStart).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : " It has not started Life Hub at sign-in yet since this was set up; it should the next time you sign in to Windows."}</p>}
+            {startWithWindows && settings.startStatus === "blocked" && <div className="error" role="alert">Windows has this switched off. Open Task Manager (Ctrl+Shift+Esc), go to "Startup apps", find Life Hub and set it to Enabled.</div>}
+            {startWithWindows && settings.startStatus === "failed" && <div className="error" role="alert">Windows did not accept the start-up entry. Untick this box and tick it again; if this message stays, tell Claude.</div>}
             <label className="check">
               <input type="checkbox" checked={stripIcons} onChange={(e) => { setStripIcons(e.target.checked); void saveOverlay({ stripIcons: e.target.checked }); }} />
               Show open programs as icons only (one icon per program; click it to pick a window)

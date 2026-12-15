@@ -64,6 +64,8 @@ export interface CalEvent {
   link: string | null;
   /** A reminder Life Hub put on the calendar (a short event that notifies at its start). */
   reminder: boolean;
+  /** For a repeating event: the id of the whole series (deleting that stops it). */
+  seriesId: string | null;
 }
 
 export interface EventInput {
@@ -76,6 +78,8 @@ export interface EventInput {
   notifyMinutesBefore?: number | null;
   /** Marks the event as a Life Hub reminder: 15 minutes long, notifying at its start. */
   reminder?: boolean;
+  /** Makes it a repeating event: daily, weekdays, weekly or monthly. */
+  repeat?: string;
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -117,6 +121,7 @@ export function fromGoogle(g: any): CalEvent {
     description: g.description ?? "",
     link: g.htmlLink ?? null,
     reminder: g.extendedProperties?.private?.lifehub === "reminder",
+    seriesId: g.recurringEventId ?? (g.recurrence?.length ? g.id : null),
   };
 }
 
@@ -125,6 +130,8 @@ export class NotConnected extends Error {
     super(message);
   }
 }
+
+const RRULES: Record<string, string> = { daily: "RRULE:FREQ=DAILY", weekdays: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "RRULE:FREQ=WEEKLY", monthly: "RRULE:FREQ=MONTHLY" };
 
 export class GoogleCalendar {
   private access: { token: string; expires: number } | null = null;
@@ -355,6 +362,7 @@ export class GoogleCalendar {
       ...toGoogleTimes(start, end, this.timeZone()),
       ...(notify !== null && notify >= 0 && !DAY.test(start) ? { reminders: { useDefault: false, overrides: [{ method: "popup", minutes: Math.min(Math.round(notify), 40320) }] } } : {}),
       ...(input.reminder ? { extendedProperties: { private: { lifehub: "reminder" } } } : {}),
+      ...(RRULES[String(input.repeat ?? "").toLowerCase()] ? { recurrence: [RRULES[String(input.repeat).toLowerCase()]] } : {}),
     };
     return fromGoogle(await this.call("POST", this.eventPath(), body));
   }

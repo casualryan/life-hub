@@ -7,6 +7,9 @@ export type OpenAppInfo = OpenApp & { icon: string | null };
 import type { Task, TaskInput } from "../core/tasks.ts";
 import type { CalEvent } from "../core/google.ts";
 export type { CalEvent, Task, TaskInput };
+import type { Ping, Snooze } from "../core/pings.ts";
+import type { GoalInput, GoalView } from "../core/goals.ts";
+export type { GoalInput, GoalView, Ping, Snooze };
 export interface CalStatus { connected: boolean; mode: "service" | "signin" | null; serviceEmail: string; calendarId: string; clientId: string; hasSecret: boolean }
 import type { FocusProject, FocusSession } from "../core/focus.ts";
 export type { FocusProject, FocusSession };
@@ -30,7 +33,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state" | "backdrop:changed" | "strip:refresh" | "strip:problem", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state" | "backdrop:changed" | "strip:refresh" | "strip:problem" | "pings:changed", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -130,6 +133,16 @@ export const api = {
   staffRemoveReport: (id: number) => call<StaffState>("staff:removeReport", id),
   staffSetSchedule: (patch: Partial<AdvisorSchedule>) => call<StaffState>("staff:setSchedule", patch),
   staffChooseFile: () => call<string | null>("staff:chooseFile"),
+  pings: () => call<Ping[]>("pings:list"),
+  pingDone: (id: number) => call<Ping[]>("pings:done", id),
+  pingSnooze: (id: number, choice: Snooze) => call<Ping[]>("pings:snooze", id, choice),
+  goals: (includeDone = false) => call<GoalView[]>("goals:list", includeDone),
+  goalOptions: () => call<{ projects: string[]; pieces: string[] }>("goals:options"),
+  goalAdd: (input: GoalInput) => call<unknown>("goals:add", input),
+  goalUpdate: (id: number, patch: GoalInput) => call<unknown>("goals:update", id, patch),
+  goalRemove: (id: number) => call<void>("goals:remove", id),
+  goalLog: (id: number, amount = 1) => call<void>("goals:log", id, amount),
+  goalStep: (req: { goalId?: number; title?: string; stepId?: number; done?: boolean; remove?: boolean }) => call<void>("goals:step", req),
   tasks: (includeDone = false) => call<Task[]>("tasks:list", includeDone),
   taskAdd: (input: TaskInput) => call<Task | null>("tasks:add", input),
   taskUpdate: (id: number, patch: TaskInput) => call<Task>("tasks:update", id, patch),
