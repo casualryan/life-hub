@@ -366,8 +366,11 @@ function WeatherWidget() {
 function NewsWidget() {
   const [news, setNews] = useState<NewsResult | null>(null);
   const [managing, setManaging] = useState(false);
+  const [topic, setTopic] = useState<string | null>(null);
   const [suggested, setSuggested] = useState<Feed[]>([]);
+  const [subject, setSubject] = useState("");
   const [url, setUrl] = useState("");
+  const [urlTopic, setUrlTopic] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback((force = false) => void api.news(force).then(setNews, (e) => setError(e.message)), []);
@@ -386,7 +389,7 @@ function NewsWidget() {
     setError(null); setBusy(true);
     try {
       await fn();
-      setUrl("");
+      setUrl(""); setUrlTopic(""); setSubject("");
       setNews(await api.news(true));
     } catch (e) {
       setError((e as Error).message);
@@ -394,30 +397,59 @@ function NewsWidget() {
       setBusy(false);
     }
   };
+  const groups = (feeds: Feed[]) => [...new Set(feeds.map((f) => f.topic))].map((t) => ({ topic: t, feeds: feeds.filter((f) => f.topic === t) }));
+  const topics = [...new Set(news.feeds.map((f) => f.topic))];
+
   if (showManage) {
     const offered = suggested.filter((s) => !news.feeds.some((f) => f.url === s.url));
     return (
       <div className="w-news">
-        <div className="w-sub">Headlines come straight from the feeds you choose. Nothing is fetched until you add one.</div>
-        {news.feeds.map((f) => <div key={f.url} className="w-feed"><span className="w-row-title" title={f.url}>{f.name}</span><button className="w-x" aria-label={`Remove ${f.name}`} disabled={busy} onClick={() => change(() => api.newsRemoveFeed(f.url))}>✕</button></div>)}
-        {offered.length > 0 && <div className="w-label">Suggestions</div>}
-        {offered.map((f) => <div key={f.url} className="w-feed"><span className="w-row-title">{f.name}</span><button className="link" disabled={busy} onClick={() => change(() => api.newsAddFeed(f.url, f.name))}>Add</button></div>)}
-        <form className="w-form" onSubmit={(e) => { e.preventDefault(); void change(() => api.newsAddFeed(url)); }}>
-          <input aria-label="Feed address" placeholder="Or paste a feed's web address (RSS)" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <div className="w-sub">Headlines come straight from the feeds you choose, grouped by topic. Nothing is fetched until you add one.</div>
+        {groups(news.feeds).map((g) => (
+          <div key={g.topic} role="group" aria-label={`Your feeds: ${g.topic}`}>
+            <div className="w-label">{g.topic}</div>
+            {g.feeds.map((f) => <div key={f.url} className="w-feed"><span className="w-row-title" title={f.url}>{f.name}</span><button className="w-x" aria-label={`Remove ${f.name}`} disabled={busy} onClick={() => change(() => api.newsRemoveFeed(f.url))}>✕</button></div>)}
+          </div>
+        ))}
+        <div className="w-label">Follow any subject</div>
+        <form className="w-form" onSubmit={(e) => { e.preventDefault(); void change(() => api.newsAddTopic(subject)); }}>
+          <input aria-label="Subject to follow" placeholder="e.g. PC gaming, movies, astronomy" value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <button className="ghost outlined" disabled={busy || subject.trim().length < 2}>Follow</button>
+        </form>
+        {offered.length > 0 && <div className="w-label">Suggested sites</div>}
+        {groups(offered).map((g) => (
+          <div key={g.topic} className="w-suggest" role="group" aria-label={`Suggested: ${g.topic}`}>
+            <span className="w-suggest-topic">{g.topic}</span>
+            {g.feeds.map((f) => <button key={f.url} className="w-chip" disabled={busy} title={f.url} onClick={() => change(() => api.newsAddFeed(f.url, f.name, f.topic))}>+ {f.name}</button>)}
+          </div>
+        ))}
+        <div className="w-label">Add a site's feed by address</div>
+        <form className="w-form" onSubmit={(e) => { e.preventDefault(); void change(() => api.newsAddFeed(url, undefined, urlTopic)); }}>
+          <input aria-label="Feed address" placeholder="Feed web address (RSS)" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <input className="w-topic-input" aria-label="Topic for this feed" placeholder="Topic" list="news-topics" value={urlTopic} onChange={(e) => setUrlTopic(e.target.value)} />
+          <datalist id="news-topics">{topics.map((t) => <option key={t} value={t} />)}</datalist>
           <button className="ghost outlined" disabled={busy || !url.trim()}>Add</button>
         </form>
+        {busy && <span className="thinking">Checking the feed…</span>}
         {error && <div className="error" role="alert">{error}</div>}
         {news.feeds.length > 0 && <button className="link w-more" onClick={() => setManaging(false)}>Show headlines →</button>}
       </div>
     );
   }
+  const current = topic && topics.includes(topic) ? topic : null;
+  const items = (current ? news.items.filter((i) => i.topic === current) : news.items).slice(0, 40);
   return (
     <div className="w-news">
-      {!news.items.length && <div className="w-empty">No headlines could be loaded just now.</div>}
-      {news.items.map((i) => (
-        <button key={i.link} className="w-story" title={i.summary || i.title} onClick={() => void api.newsOpen(i.link)}>
+      {topics.length > 1 && (
+        <div className="w-topics" role="tablist" aria-label="News topics">
+          {[null, ...topics].map((t) => <button key={t ?? "all"} role="tab" aria-selected={current === t} className={"w-chip" + (current === t ? " on" : "")} onClick={() => setTopic(t)}>{t ?? "All"}</button>)}
+        </div>
+      )}
+      {!items.length && <div className="w-empty">No headlines could be loaded just now.</div>}
+      {items.map((i) => (
+        <button key={i.link} className="w-story" title={i.summary || i.title} onClick={() => void api.readerOpen(i.link)}>
           <span className="w-story-title">{i.title}</span>
-          <span className="w-row-sub">{i.source}{i.published ? ` · ${ago(i.published)}` : ""}</span>
+          <span className="w-row-sub">{i.source}{i.published ? ` · ${ago(i.published)}` : ""}{!current && topics.length > 1 ? ` · ${i.topic}` : ""}</span>
         </button>
       ))}
       {news.problems.map((p) => <div key={p.feed} className="w-problem">{p.feed}: {p.problem}</div>)}

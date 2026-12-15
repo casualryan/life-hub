@@ -428,10 +428,55 @@ await widget("Weather").getByText("Light rain").waitFor();
 await widget("Weather").getByText("Portland, Oregon").waitFor();
 // News: suggestions include local news for that place; a feed added by address shows its headlines.
 await widget("News").getByText("Local news: Portland, Oregon").waitFor();
-await widget("News").getByLabel("Feed address").fill(mock.url.replace(/\/v1$/, "/feed.xml"));
-await widget("News").getByRole("button", { name: "Add", exact: true }).last().click();
+const site = mock.url.replace(/\/v1$/, "");
+await widget("News").getByRole("group", { name: "Suggested: PC gaming" }).getByRole("button", { name: "+ PC Gamer" }).waitFor();
+await widget("News").getByLabel("Feed address").fill(site + "/feed.xml");
+await widget("News").getByLabel("Topic for this feed").fill("Local");
+await widget("News").getByRole("button", { name: "Add", exact: true }).click();
 await widget("News").getByRole("button", { name: /Quarry reopens after 10 years/ }).waitFor();
 await widget("News").getByText(/Quarry Town Gazette · 1 h ago/).waitFor();
+// A second feed under another topic: tabs appear and filter the headlines.
+await widget("News").getByRole("button", { name: "Feeds" }).click();
+await widget("News").getByRole("group", { name: "Your feeds: Local" }).getByText("Quarry Town Gazette").waitFor();
+await widget("News").getByLabel("Feed address").fill(site + "/games.xml");
+await widget("News").getByLabel("Topic for this feed").fill("PC gaming");
+await widget("News").getByRole("button", { name: "Add", exact: true }).click();
+await widget("News").getByRole("button", { name: "Show headlines →" }).click();
+await widget("News").getByRole("tab", { name: "All" }).waitFor();
+assert.equal(await widget("News").locator(".w-story").count(), 3);
+await widget("News").getByRole("tab", { name: "PC gaming" }).click();
+assert.deepEqual(await widget("News").locator(".w-story-title").allInnerTexts(), ["New chess engine beats old chess engine"]);
+await widget("News").getByRole("tab", { name: "Local" }).click();
+assert.equal(await widget("News").locator(".w-story").count(), 2);
+// A headline opens inside Life Hub, in a locked-down reader laid over the frame.
+const readerInfo = () => app.evaluate(({ BrowserWindow }) => {
+  const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Life Hub");
+  const view = win.contentView.children.find((c) => c.webContents && c.webContents !== win.webContents);
+  return view ? { url: view.webContents.getURL(), title: view.webContents.getTitle(), bounds: view.getBounds(), sandboxed: view.webContents.getLastWebPreferences().sandbox, node: view.webContents.getLastWebPreferences().nodeIntegration } : null;
+});
+assert.equal(await readerInfo(), null);
+await widget("News").getByRole("button", { name: /Quarry reopens after 10 years/ }).click();
+const readerBox = page.getByRole("dialog", { name: "Reader" });
+await readerBox.getByText("Story: quarry").waitFor();
+let info = await readerInfo();
+assert.ok(info.url.endsWith("/article/quarry") && info.sandboxed === true && info.node === false, JSON.stringify(info));
+const frameBox = await page.locator(".reader-frame").boundingBox();
+assert.ok(Math.abs(info.bounds.x - frameBox.x) < 2 && Math.abs(info.bounds.width - frameBox.width) < 2 && info.bounds.height > 300, "the page sits exactly in its frame");
+const inReader = (js) => app.evaluate(({ BrowserWindow }, code) => {
+  const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Life Hub");
+  return win.contentView.children.find((c) => c.webContents && c.webContents !== win.webContents).webContents.executeJavaScript(code, true);
+}, js);
+assert.equal(await inReader("typeof window.lifehub + typeof require"), "undefinedundefined", "pages get no access to the app");
+await inReader("document.getElementById('bad').click()"); // not a web address: refused
+await inReader("document.getElementById('next').click()");
+await readerBox.getByText("Story: followup").waitFor();
+await readerBox.getByRole("button", { name: "Back" }).click();
+await readerBox.getByText("Story: quarry").waitFor();
+await shot("28-reader.png");
+await readerBox.getByRole("button", { name: "Close" }).click();
+await readerBox.waitFor({ state: "detached" });
+assert.equal(await readerInfo(), null);
+await widget("News").getByRole("tab", { name: "All" }).click();
 // Writing progress: the Scrivener manuscript's words (14), tracked from today.
 await widget("Writing progress").getByRole("button", { name: "Choose what to track →" }).click();
 await widget("Writing progress").getByText("Rock Hero").waitFor();

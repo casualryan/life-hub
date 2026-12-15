@@ -3,6 +3,7 @@ import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { FocusView } from "./Focus.tsx";
 import { StaffView, useStaffState } from "./Staff.tsx";
+import { Reader } from "./Reader.tsx";
 import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -128,6 +129,7 @@ export function App() {
 
   return (
     <div className="app">
+      <Reader />
       <header className="topbar">
         <div className="brand">
           <svg aria-hidden="true" width="24" height="24" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11" fill="none" stroke="currentColor" strokeWidth="2.5" /><circle cx="13" cy="13" r="4.5" fill="currentColor" /></svg>

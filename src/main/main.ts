@@ -4,7 +4,7 @@ import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../cor
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, WebContentsView, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
 import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
@@ -303,6 +303,71 @@ function endFocus(completed: boolean) {
     setTimeout(done, FOCUS_MINUTE_MS < 60_000 ? 1200 : 7200);
   }
   return focusState();
+}
+
+// ---- reader: web pages shown inside Life Hub ---------------------------------------
+// A page from the internet gets its own locked-down box: no access to Life Hub or the
+// computer, no permissions (camera, location, notifications...), no downloads.
+
+let reader: WebContentsView | null = null;
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
+
+function readerState() {
+  const wc = reader?.webContents;
+  if (!wc || wc.isDestroyed()) return null;
+  let host = "";
+  try {
+    host = new URL(wc.getURL()).host.replace(/^www\./, "");
+  } catch {}
+  return { url: wc.getURL(), host, title: wc.getTitle(), loading: wc.isLoading(), canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward() };
+}
+const readerChanged = (problem?: string) => mainWindow?.webContents.send("reader:state", readerState(), problem ?? null);
+
+function closeReader() {
+  const view = reader;
+  reader = null;
+  if (view) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.contentView.removeChildView(view);
+    view.webContents.close();
+  }
+  mainWindow?.webContents.send("reader:state", null, null);
+  mainWindow?.webContents.focus();
+}
+
+function openReader(url: string) {
+  if (!isWeb(url)) throw new Error("That link can't be opened.");
+  if (!mainWindow) return;
+  if (!reader) {
+    const ses = session.fromPartition("persist:reader");
+    ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
+    ses.setPermissionCheckHandler(() => false);
+    ses.on("will-download", (e) => e.preventDefault());
+    const view = (reader = new WebContentsView({ webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } }));
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); // the window says where it goes once its frame is drawn
+    view.setBackgroundColor("#ffffff");
+    const wc = view.webContents;
+    // Links that want a new window open in this one; anything that is not a web page is refused.
+    wc.setWindowOpenHandler(({ url: next }) => {
+      if (isWeb(next)) void wc.loadURL(next);
+      return { action: "deny" };
+    });
+    wc.on("will-navigate", (e, next) => {
+      if (!isWeb(next)) e.preventDefault();
+    });
+    for (const event of ["did-start-loading", "did-stop-loading", "did-navigate", "did-navigate-in-page", "page-title-updated"] as const) wc.on(event as any, () => readerChanged());
+    wc.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) readerChanged(`This page could not be loaded (${description || code}).`);
+    });
+    wc.on("before-input-event", (e, input) => {
+      if (input.type === "keyDown" && input.key === "Escape") {
+        e.preventDefault();
+        closeReader();
+      }
+    });
+    mainWindow.contentView.addChildView(view);
+  }
+  void reader.webContents.loadURL(url).catch(() => {});
+  readerChanged();
 }
 
 // ---- home widgets ----------------------------------------------------------------
@@ -616,13 +681,28 @@ const handlers: Record<string, Handler> = {
     const place = weather.place();
     return [...(place ? [localFeed(place.region ? `${place.name}, ${place.region.split(",")[0]}` : place.name)] : []), ...SUGGESTED_FEEDS];
   },
-  "news:addFeed": (url: string, name?: string) => news.addFeed(String(url ?? ""), name ? String(name) : undefined),
+  "news:addFeed": (url: string, name?: string, topic?: string) => news.addFeed(String(url ?? ""), name ? String(name) : undefined, topic ? String(topic) : undefined),
+  "news:addTopic": (subject: string) => news.addTopic(String(subject ?? "")),
   "news:removeFeed": (url: string) => news.removeFeed(String(url)),
   "news:open": async (url: string) => {
-    // Headlines open in the normal browser, and only real web addresses.
+    // In the normal browser, and only real web addresses.
     if (!/^https?:\/\//i.test(String(url))) throw new Error("That link can't be opened.");
     await shell.openExternal(String(url));
   },
+  "reader:open": (url: string) => openReader(String(url)),
+  "reader:bounds": (rect) => {
+    if (!reader || !rect) return;
+    const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+    reader.setBounds({ x: n(rect.x), y: n(rect.y), width: n(rect.width), height: n(rect.height) });
+  },
+  "reader:back": () => reader?.webContents.navigationHistory.goBack(),
+  "reader:forward": () => reader?.webContents.navigationHistory.goForward(),
+  "reader:reload": () => reader?.webContents.reload(),
+  "reader:external": async () => {
+    const url = reader?.webContents.getURL();
+    if (url && /^https?:\/\//i.test(url)) await shell.openExternal(url);
+  },
+  "reader:close": () => closeReader(),
   "writing:get": () => writing.progress(),
   "writing:add": async () => {
     if (process.env.LIFEHUB_WRITING_PICK) {

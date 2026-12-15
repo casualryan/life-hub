@@ -19,6 +19,7 @@ import type { Place as WeatherPlace, Weather } from "../core/weather.ts";
 import type { Feed, NewsItem, NewsResult } from "../core/news.ts";
 import type { WritingProgress } from "../core/writing.ts";
 export type { Feed, LayoutItem, NewsItem, NewsResult, Weather, WeatherPlace, WidgetInfo, WritingProgress };
+export interface ReaderState { url: string; host: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean }
 export interface HomeState { layout: LayoutItem[]; widgets: WidgetInfo[] }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
@@ -27,7 +28,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -95,7 +96,11 @@ export const api = {
   weatherSetUnits: (units: "F" | "C") => call<void>("weather:setUnits", units),
   news: (force = false) => call<NewsResult>("news:get", force),
   newsSuggested: () => call<Feed[]>("news:suggested"),
-  newsAddFeed: (url: string, name?: string) => call<Feed[]>("news:addFeed", url, name),
+  newsAddFeed: (url: string, name?: string, topic?: string) => call<Feed[]>("news:addFeed", url, name, topic),
+  newsAddTopic: (subject: string) => call<Feed[]>("news:addTopic", subject),
+  readerOpen: (url: string) => call<void>("reader:open", url),
+  readerBounds: (rect: { x: number; y: number; width: number; height: number }) => call<void>("reader:bounds", rect),
+  readerDo: (what: "back" | "forward" | "reload" | "external" | "close") => call<void>("reader:" + what),
   newsRemoveFeed: (url: string) => call<Feed[]>("news:removeFeed", url),
   newsOpen: (url: string) => call<void>("news:open", url),
   writing: () => call<WritingProgress[]>("writing:get"),

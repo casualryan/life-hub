@@ -10,23 +10,40 @@ export interface NewsItem {
   /** ISO time, or null when the feed gave none. */
   published: string | null;
   summary: string;
+  /** The topic of the feed it came from, e.g. "PC gaming". */
+  topic: string;
 }
 
 export interface Feed {
   url: string;
   /** A label for the list of feeds. */
   name: string;
+  /** The group it is shown under, e.g. "Local", "Science". */
+  topic: string;
 }
 
+export const DEFAULT_TOPIC = "News";
+
 export const SUGGESTED_FEEDS: Feed[] = [
-  { name: "BBC News: World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
-  { name: "NPR: Top stories", url: "https://feeds.npr.org/1001/rss.xml" },
-  { name: "The Guardian: World", url: "https://www.theguardian.com/world/rss" },
-  { name: "Ars Technica", url: "https://feeds.arstechnica.com/arstechnica/index" },
+  { topic: "World", name: "BBC News: World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+  { topic: "World", name: "NPR: Top stories", url: "https://feeds.npr.org/1001/rss.xml" },
+  { topic: "World", name: "The Guardian: World", url: "https://www.theguardian.com/world/rss" },
+  { topic: "PC gaming", name: "PC Gamer", url: "https://www.pcgamer.com/rss/" },
+  { topic: "PC gaming", name: "Rock Paper Shotgun", url: "https://www.rockpapershotgun.com/feed" },
+  { topic: "Movies", name: "/Film", url: "https://www.slashfilm.com/feed/" },
+  { topic: "Movies", name: "Variety: Film", url: "https://variety.com/v/film/feed/" },
+  { topic: "Science", name: "ScienceDaily", url: "https://www.sciencedaily.com/rss/all.xml" },
+  { topic: "Science", name: "Ars Technica: Science", url: "https://feeds.arstechnica.com/arstechnica/science" },
+  { topic: "Tech", name: "Ars Technica", url: "https://feeds.arstechnica.com/arstechnica/index" },
+  { topic: "Tech", name: "The Verge", url: "https://www.theverge.com/rss/index.xml" },
+  { topic: "Books", name: "Literary Hub", url: "https://lithub.com/feed/" },
 ];
 
+const googleNews = (query: string) => `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
 /** A feed of local headlines for a place, from Google News. */
-export const localFeed = (place: string): Feed => ({ name: `Local news: ${place}`, url: `https://news.google.com/rss/search?q=${encodeURIComponent(place)}&hl=en-US&gl=US&ceid=US:en` });
+export const localFeed = (place: string): Feed => ({ topic: "Local", name: `Local news: ${place}`, url: googleNews(place) });
+/** A feed of headlines about any subject the user types, from Google News. */
+export const topicFeed = (subject: string): Feed => ({ topic: subject, name: `${subject} (Google News)`, url: googleNews(subject) });
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“" };
 function decode(s: string): string {
@@ -66,13 +83,14 @@ export function parseFeed(xml: string, fallbackName = ""): { title: string; item
     const time = when ? new Date(when) : null;
     const source = plain(tag(body, "source"));
     const summary = plain(tag(body, "description") ?? tag(body, "summary") ?? "");
-    items.push({ title: t, link, source: source || title, published: time && !Number.isNaN(time.getTime()) ? time.toISOString() : null, summary: summary === t ? "" : summary.slice(0, 280) });
+    items.push({ topic: "", title: t, link, source: source || title, published: time && !Number.isNaN(time.getTime()) ? time.toISOString() : null, summary: summary === t ? "" : summary.slice(0, 280) });
   }
   return { title, items };
 }
 
 const CACHE_MINUTES = 15;
-const MAX_FEEDS = 12;
+const MAX_FEEDS = 30;
+const cleanTopic = (t: unknown) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
 
 export interface NewsResult {
   feeds: Feed[];
@@ -88,10 +106,17 @@ export class News {
   feeds(): Feed[] {
     try {
       const f = JSON.parse(kvGet(this.db, "newsFeeds") ?? "[]");
-      return Array.isArray(f) ? f.filter((x) => x && typeof x.url === "string") : [];
+      if (!Array.isArray(f)) return [];
+      // Feeds saved before topics existed get one from their name.
+      return f.filter((x) => x && typeof x.url === "string").map((x) => ({ url: x.url, name: String(x.name ?? x.url), topic: cleanTopic(x.topic) || (/^Local news/i.test(x.name ?? "") ? "Local" : DEFAULT_TOPIC) }));
     } catch {
       return [];
     }
+  }
+
+  /** The topics in use, in the order they were first added. */
+  topics(): string[] {
+    return [...new Set(this.feeds().map((f) => f.topic))];
   }
 
   private save(feeds: Feed[]): void {
@@ -100,7 +125,7 @@ export class News {
   }
 
   /** Adds a feed after checking that it really is one. */
-  async addFeed(url: string, name?: string): Promise<Feed[]> {
+  async addFeed(url: string, name?: string, topic?: string): Promise<Feed[]> {
     let clean = url.trim();
     if (clean && !/^[a-z]+:\/\//i.test(clean)) clean = "https://" + clean;
     if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(clean)) throw new Error("Type the web address of a news feed, e.g. https://feeds.npr.org/1001/rss.xml");
@@ -114,9 +139,17 @@ export class News {
       throw new Error(netProblem(e, "that address"));
     }
     if (!parsed.items.length) throw new Error("That address is not a news feed (RSS or Atom). Many sites list theirs under \"RSS\" at the bottom of the page.");
-    const next = [...feeds, { url: clean, name: (name || parsed.title || new URL(clean).host).slice(0, 80) }];
+    const next = [...feeds, { url: clean, name: (name || parsed.title || new URL(clean).host).slice(0, 80), topic: cleanTopic(topic) || DEFAULT_TOPIC }];
     this.save(next);
     return next;
+  }
+
+  /** Follows any subject the user types ("PC gaming", "movies") through Google News. */
+  async addTopic(subject: string): Promise<Feed[]> {
+    const topic = cleanTopic(subject);
+    if (topic.length < 2) throw new Error("Type a subject to follow, e.g. PC gaming.");
+    const feed = topicFeed(topic);
+    return this.addFeed(feed.url, feed.name, feed.topic);
   }
 
   removeFeed(url: string): Feed[] {
@@ -139,7 +172,7 @@ export class News {
     const all = await Promise.all(
       feeds.map(async (f) => {
         try {
-          return parseFeed(await this.fetcher(f.url), f.name).items.slice(0, 15).map((i) => ({ ...i, source: i.source || f.name }));
+          return parseFeed(await this.fetcher(f.url), f.name).items.slice(0, 15).map((i) => ({ ...i, source: i.source || f.name, topic: f.topic }));
         } catch (e) {
           problems.push({ feed: f.name, problem: netProblem(e, f.name) });
           return [];
@@ -152,7 +185,7 @@ export class News {
       .flat()
       .filter((i) => (seen.has(i.link) || seen.has(i.title.toLowerCase()) ? false : (seen.add(i.link), seen.add(i.title.toLowerCase()), true)))
       .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""))
-      .slice(0, 40);
+      .slice(0, 200);
     const result: NewsResult = { feeds, items, problems, fetchedAt: now.toISOString() };
     // If everything failed (offline), keep showing nothing rather than caching the failure.
     if (items.length) kvSet(this.db, "newsCache", JSON.stringify(result));

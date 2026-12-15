@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openDb, type Db } from "../src/core/db.ts";
 import { addWidget, cleanLayout, defaultLayout, HomeStore, WIDGETS } from "../src/core/home.ts";
 import { describeCode, WeatherService } from "../src/core/weather.ts";
-import { localFeed, News, parseFeed } from "../src/core/news.ts";
+import { localFeed, News, parseFeed, SUGGESTED_FEEDS } from "../src/core/news.ts";
 import { countWords, wordsIn, Writing } from "../src/core/writing.ts";
 import { fetchText } from "../src/core/net.ts";
 
@@ -135,8 +135,8 @@ describe("news feeds", () => {
     const rss = parseFeed(RSS);
     expect(rss.title).toBe("Example & Co News");
     expect(rss.items).toEqual([
-      { title: "Quarry reopens after 10 years", link: "https://example.com/quarry", source: "Example & Co News", published: "2026-12-15T10:00:00.000Z", summary: "The old quarry & its crew return." },
-      { title: "Council votes on “rock tax”", link: "https://example.com/tax", source: "City Desk", published: "2026-12-14T09:00:00.000Z", summary: "" },
+      { topic: "", title: "Quarry reopens after 10 years", link: "https://example.com/quarry", source: "Example & Co News", published: "2026-12-15T10:00:00.000Z", summary: "The old quarry & its crew return." },
+      { topic: "", title: "Council votes on “rock tax”", link: "https://example.com/tax", source: "City Desk", published: "2026-12-14T09:00:00.000Z", summary: "" },
     ]);
     const atom = parseFeed(ATOM);
     expect(atom.items[0]).toMatchObject({ title: "Fox spotted downtown", link: "https://atom.example/fox?a=1&b=2", source: "Atom Daily", published: "2026-12-15T12:00:00.000Z" });
@@ -152,13 +152,15 @@ describe("news feeds", () => {
     await expect(news.addFeed("not a url")).rejects.toThrow(/web address of a news feed/);
     await expect(news.addFeed("https://c.example/page")).rejects.toThrow(/not a news feed/);
     await expect(news.addFeed("file:///etc/passwd")).rejects.toThrow(/web address/);
-    expect(await news.addFeed("a.example/rss")).toEqual([{ url: "https://a.example/rss", name: "Example & Co News" }]);
-    await news.addFeed("https://b.example/atom", "My Atom");
+    expect(await news.addFeed("a.example/rss")).toEqual([{ url: "https://a.example/rss", name: "Example & Co News", topic: "News" }]);
+    await news.addFeed("https://b.example/atom", "My Atom", "  Foxes  ");
     await news.addFeed("https://b.example/atom"); // again: no duplicate
     expect(news.feeds()).toHaveLength(2);
     const now = new Date("2026-12-15T13:00:00Z");
     const got = await news.get(now);
     expect(got.items.map((i) => i.title)).toEqual(["Fox spotted downtown", "Quarry reopens after 10 years", "Council votes on “rock tax”"]);
+    expect(got.items.map((i) => i.topic)).toEqual(["Foxes", "News", "News"]);
+    expect(news.topics()).toEqual(["News", "Foxes"]);
     expect(got.problems).toEqual([]);
     const n = fetched.length;
     await news.get(new Date("2026-12-15T13:10:00Z"));
@@ -171,7 +173,22 @@ describe("news feeds", () => {
     expect(partial.items).toHaveLength(2);
     expect(partial.problems).toEqual([{ feed: "My Atom", problem: "Couldn't reach My Atom. Check your internet connection." }]);
     expect(news.removeFeed("https://b.example/atom")).toHaveLength(1);
+    expect(localFeed("Portland, Oregon").topic).toBe("Local");
     expect(localFeed("Portland, Oregon").url).toBe("https://news.google.com/rss/search?q=Portland%2C%20Oregon&hl=en-US&gl=US&ceid=US:en");
+  });
+
+  it("follows any subject through Google News, and gives old feeds a topic", async () => {
+    const fetched: string[] = [];
+    const news = new News(db, async (url) => { fetched.push(url); return RSS; });
+    await expect(news.addTopic(" ")).rejects.toThrow(/Type a subject/);
+    expect(await news.addTopic("PC  gaming")).toEqual([{ url: "https://news.google.com/rss/search?q=PC%20gaming&hl=en-US&gl=US&ceid=US:en", name: "PC gaming (Google News)", topic: "PC gaming" }]);
+    expect(fetched).toEqual(["https://news.google.com/rss/search?q=PC%20gaming&hl=en-US&gl=US&ceid=US:en"]);
+    // Feeds saved by the version before topics existed.
+    const { kvSet } = await import("../src/core/db.ts");
+    kvSet(db, "newsFeeds", JSON.stringify([{ url: "https://x.example/a", name: "Local news: Portland, Oregon" }, { url: "https://x.example/b", name: "BBC" }]));
+    expect(news.feeds().map((f) => f.topic)).toEqual(["Local", "News"]);
+    for (const f of SUGGESTED_FEEDS) expect(f.url.startsWith("https://") && f.topic && f.name, f.url).toBeTruthy();
+    expect(new Set(SUGGESTED_FEEDS.map((f) => f.url)).size).toBe(SUGGESTED_FEEDS.length);
   });
 
   it("refuses non-web addresses, oversized answers and slow servers", async () => {

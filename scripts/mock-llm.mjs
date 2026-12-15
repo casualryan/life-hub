@@ -257,7 +257,17 @@ export function startMockLlm(port = 0) {
       const days = [0, 1, 2, 3, 4].map((n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10));
       return res.end(JSON.stringify({ current: { temperature_2m: 41.6, apparent_temperature: 36.2, weather_code: 61, wind_speed_10m: 8.4, is_day: 1 }, daily: { time: days, weather_code: [61, 3, 0, 2, 71], temperature_2m_max: [44, 47, 51, 49, 33], temperature_2m_min: [35, 37, 39, 36, 25], precipitation_probability_max: [80, 20, 5, 10, 60] } }));
     }
-    if (req.url === "/feed.xml") return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Quarry Town Gazette</title><item><title>Quarry reopens after 10 years</title><link>https://example.com/quarry</link><pubDate>${new Date(Date.now() - 3_600_000).toUTCString()}</pubDate></item><item><title>Council votes on rock tax</title><link>https://example.com/tax</link><pubDate>${new Date(Date.now() - 7_200_000).toUTCString()}</pubDate></item></channel></rss>`);
+    // The feed is served under two names so a test can add it under two topics; its stories link back here.
+    if (req.url === "/feed.xml" || req.url === "/games.xml") {
+      const at = `http://${req.headers.host}`;
+      const stories = req.url === "/games.xml" ? [["New chess engine beats old chess engine", "chess", 1800_000]] : [["Quarry reopens after 10 years", "quarry", 3_600_000], ["Council votes on rock tax", "tax", 7_200_000]];
+      return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>${req.url === "/games.xml" ? "Game Gazette" : "Quarry Town Gazette"}</title>${stories.map(([t, slug, ago]) => `<item><title>${t}</title><link>${at}/article/${slug}</link><pubDate>${new Date(Date.now() - ago).toUTCString()}</pubDate></item>`).join("")}</channel></rss>`);
+    }
+    if (req.url.startsWith("/article/")) {
+      res.setHeader("content-type", "text/html");
+      const slug = req.url.split("/").pop();
+      return res.end(`<!doctype html><title>Story: ${slug}</title><h1>Story about ${slug}</h1><p><a id="next" href="/article/followup">Follow-up</a></p><p><a id="bad" href="file:///etc/passwd">Bad link</a></p>`);
+    }
     if (req.url === "/v1/audio/transcriptions") {
       // Speech-to-text stand-in: checks the upload looks right, then "hears" a fixed sentence.
       const parts = [];

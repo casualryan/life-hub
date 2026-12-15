@@ -513,3 +513,21 @@ body.focus-body { background: #05070f; overflow: hidden; }
 .w-story .w-row-sub { text-transform: none; }
 .w-feed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
 .w-feed .link { color: var(--accent); font-size: 13px; }
+
+/* ---- news topics and the in-app reader ---- */
+.w-topics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; position: sticky; top: 0; padding: 2px 0 8px; background: #141c33; z-index: 1; }
+.w-chip { padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; font-size: 12.5px; color: var(--soft); background: var(--well); }
+.w-chip:hover { border-color: var(--accent-line); }
+.w-chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
+.w-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; }
+.w-suggest-topic { width: 78px; flex: none; font-size: 12.5px; color: var(--dim); }
+.w-form .w-topic-input { width: 110px; flex: none; }
+.reader-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; padding: 26px 34px 30px; background: rgba(3, 6, 14, 0.78); backdrop-filter: blur(6px); }
+.reader { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #0e1528; border: 1px solid var(--line-strong); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+.reader-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.reader-bar .ghost.icon:disabled { opacity: 0.35; }
+.reader-bar .primary { padding: 8px 16px; }
+.reader-title { flex: 1; min-width: 0; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--dim); }
+.reader-title b { color: var(--text); }
+.reader-problem { margin: 10px; }
+.reader-frame { flex: 1; min-height: 0; background: #fff; }
