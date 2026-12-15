@@ -15,3 +15,5 @@ Life Hub is a personal desktop app. It has no server of its own and its author c
 Questions: open an issue at https://github.com/casualryan/life-hub/issues
 
 The reader's ad blocking uses public filter lists (EasyList, EasyPrivacy and uBlock Origin's lists). Life Hub downloads them from GitHub every few days and keeps them on this PC; nothing about the pages you read is sent anywhere by the blocker.
+
+The Researcher sends your question to the model service (OpenAI), which runs the web searches and returns the report. Nothing else from Life Hub is sent with it unless the question itself needs your notes.

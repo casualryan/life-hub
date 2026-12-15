@@ -4,12 +4,13 @@ import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../cor
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
+import { parseStartApps, ProgramShelf, scanStartMenu, START_APPS_SCRIPT, tidyPrograms, type Program } from "../core/programs.ts";
 import { AdBlock, COLLECT_DOM } from "../core/adblock.ts";
 import { app, BrowserWindow, WebContentsView, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
 import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
@@ -832,6 +833,29 @@ const handlers: Record<string, Handler> = {
     }
     return report;
   },
+  "staff:saveReport": async (id: number) => {
+    const report = staff.getReport(Number(id));
+    if (!report) throw new Error("That report no longer exists.");
+    const item = await memory.saveItem({ category: report.staff === "researcher" ? "Research" : "Staff reports", title: report.title.replace(/^Research: /, ""), content: report.content, tags: [report.staff] });
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send("data:changed");
+    return item.id;
+  },
+  "programs:list": (fresh?: boolean) => programsState(!!fresh),
+  "programs:pin": async (id: string, on: boolean) => {
+    shelf.setPinned(String(id), !!on);
+    return programsState();
+  },
+  "programs:open": async (id: string) => {
+    const program = (await installedPrograms()).find((p) => p.id === String(id)); // only something from the list can be started
+    if (!program) throw new Error("That program is no longer installed.");
+    if (process.env.LIFEHUB_FAKE_PROGRAMS) launchedInTest.push(program.name);
+    else if (program.path) {
+      const problem = await shell.openPath(program.path);
+      if (problem) throw new Error(`${program.name} could not be started: ${problem}`);
+    } else spawn("explorer.exe", [`shell:AppsFolder\\${program.appId}`], { detached: true, stdio: "ignore" }).unref();
+    shelf.opened(program.id);
+    return programsState();
+  },
   "staff:removeReport": (id: number) => {
     staff.removeReport(Number(id));
     return staffState();
@@ -909,6 +933,10 @@ const handlers: Record<string, Handler> = {
   },
   "backdrop:restore": async () => {
     kvSet(db, "backdrop", "0");
+    // Installers from earlier updates have done their job; do not let them pile up.
+    try {
+      rmSync(join(app.getPath("temp"), "life-hub-update"), { recursive: true, force: true });
+    } catch {}
     raised = false;
     taskbarHidden = false;
     await windowsDo("show");
@@ -948,6 +976,31 @@ async function iconFor(path: string | null, big = false): Promise<string | null>
   return icons.get(key) ?? null;
 }
 const windowLister = new WindowLister();
+
+// ---- the Apps tab: installed programs ---------------------------------------------
+const shelf = new ProgramShelf(db);
+const launchedInTest: string[] = [];
+(globalThis as any).lifehubLaunched = launchedInTest;
+let programCache: { at: number; list: Program[] } | null = null;
+async function installedPrograms(fresh = false): Promise<Program[]> {
+  const fake = process.env.LIFEHUB_FAKE_PROGRAMS; // the automated test's stand-in for Windows
+  if (fake) return tidyPrograms(JSON.parse(fake));
+  if (process.platform !== "win32") return [];
+  if (!fresh && programCache && Date.now() - programCache.at < 5 * 60_000) return programCache.list;
+  const menus = [join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs")];
+  const store = await powershell(START_APPS_SCRIPT).then(parseStartApps, () => []); // Store apps have no shortcut file
+  programCache = { at: Date.now(), list: tidyPrograms([...scanStartMenu(menus), ...store]) };
+  return programCache.list;
+}
+async function programsState(fresh = false) {
+  const list = await installedPrograms(fresh);
+  const known = new Set(list.map((p) => p.id));
+  return {
+    programs: await Promise.all(list.map(async (p) => ({ id: p.id, name: p.name, icon: await iconFor(p.path, true) }))),
+    pinned: shelf.pinned().filter((id) => known.has(id)),
+    recent: shelf.recent().filter((id) => known.has(id)),
+  };
+}
 /** What the automated test "switched to". */
 const activatedInTest: number[] = [];
 (globalThis as any).lifehubActivated = activatedInTest;
@@ -1204,7 +1257,14 @@ function createWindow() {
   win.webContents.once("did-finish-load", () => void syncBackdrop());
   win.loadFile(join(__dirname, "..", "dist", "index.html"));
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
+    // Links in reports and notes open in the reader, like news stories do.
+    if (/^https?:/.test(url)) {
+      try {
+        openReader(url);
+      } catch {
+        void shell.openExternal(url);
+      }
+    }
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e) => e.preventDefault());

@@ -6,6 +6,7 @@ import { StaffView, useStaffState } from "./Staff.tsx";
 import { Reader } from "./Reader.tsx";
 import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
+import { AppsView } from "./Apps.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
 import { HomeView } from "./Home.tsx";
@@ -201,7 +202,7 @@ export function App() {
           {tab === "calendar" && <CalendarView version={version} onChanged={refresh} onOpenSettings={() => setShowSettingsAt("calendar")} />}
           {tab === "focus" && <FocusView />}
           {tab === "staff" && <StaffView editorFile={editorFile} setEditorFile={setEditorFile} openReport={openReport} onOpened={reportOpened} />}
-          {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
+          {tab === "apps" && <AppsView />}
         </main>
 
         {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}

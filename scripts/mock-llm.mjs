@@ -115,6 +115,7 @@ export function fakeChat(body) {
   const browsing = /browsing the folder (.+?)(?: and have selected .+?)?\. "This folder"/.exec(instructions)?.[1];
   const home = /The user's folders: .*?Home = (.+?)(?:;|\.\n|\.$)/m.exec(instructions)?.[1];
   if (/scrivener project/i.test(text) && home) return reply("", call("read_file", { path: home + (home.includes("\\") ? "\\" : "/") + ["Stories", "Rock Hero.scriv"].join(home.includes("\\") ? "\\" : "/") }));
+  if (/^research /i.test(text)) return reply("", call("ask_staff", { staff: "researcher", request: text.replace(/^research /i, "") }));
   if (/how was my week/i.test(text)) return reply("", call("ask_staff", { staff: "advisor", request: "Review my week" }));
   const focusAsk = /focus (?:session )?on (?:the |my )?(.+?)(?: for (\d+) minutes?)?$/i.exec(text.trim());
   if (focusAsk) return reply("", call("start_focus", { project: focusAsk[1], ...(focusAsk[2] ? { minutes: Number(focusAsk[2]) } : {}) }));
@@ -135,7 +136,12 @@ export function fakeResponses(body, res) {
   const fail = (message) => { res.statusCode = 400; return { error: { message } }; };
   const items = body.input;
   if (!Array.isArray(items) || !items.length) return fail("input must be a non-empty array");
-  for (const t of body.tools ?? []) if (t.type !== "function" || !t.name || t.function) return fail("bad tool definition");
+  for (const t of body.tools ?? []) if (t.type !== "web_search" && (t.type !== "function" || !t.name || t.function)) return fail("bad tool definition");
+  if ((body.instructions ?? "").startsWith("You are the Researcher")) {
+    if (!(body.tools ?? []).some((t) => t.type === "web_search")) return fail("the researcher must be given web search");
+    const asked = /Look into this: ([\s\S]*)$/.exec(items.at(-1).content ?? "")?.[1] ?? "";
+    return { output: [{ type: "web_search_call", id: "ws_1", status: "completed" }, { type: "message", role: "assistant", content: [{ type: "output_text", text: `## In short\n\nAbout "${asked}": lighthouses use a lamp and a lens.\n\n## What I found\n\n- Fresnel lenses focus the light ([Lighthouse Society](https://lighthouse.example/fresnel)).`, annotations: [{ type: "url_citation", url: "https://lighthouse.example/fresnel", title: "Fresnel lenses" }, { type: "url_citation", url: "https://history.example/lamps", title: "Lamp history" }] }] }] };
+  }
   const last = items[items.length - 1];
   let asChat;
   if (last.type === "function_call_output") {

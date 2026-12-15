@@ -31,6 +31,8 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
   const [reportId, setReportId] = useState<number | null>(null);
   const [report, setReport] = useState<StaffReport | null>(null);
   const [ask, setAsk] = useState("");
+  const [topic, setTopic] = useState("");
+  const [saved, setSaved] = useState<number | null>(null);
   const [error, setError] = useState<{ who: StaffId; text: string } | null>(null);
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
     setError(null);
     try {
       setReportId(await api.staffRun(id, req));
+      if (id === "researcher") setTopic("");
       if (id === "editor") {
         setAsk("");
         setEditorFile(null);
@@ -69,6 +72,15 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
   const remove = async (id: number) => {
     setState(await api.staffRemoveReport(id));
     setReportId(null);
+  };
+  const researcher = state.members.find((m) => m.id === "researcher")!;
+  const save = async (id: number) => {
+    try {
+      await api.staffSaveReport(id);
+      setSaved(id);
+    } catch (e) {
+      setError({ who: "researcher", text: (e as Error).message });
+    }
   };
   const advisor = state.members.find((m) => m.id === "advisor")!;
   const editor = state.members.find((m) => m.id === "editor")!;
@@ -109,7 +121,15 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
           <button className="primary" disabled={busy("editor") || (!editorFile && !ask.trim())} onClick={() => run("editor", { request: ask.trim(), ...(editorFile ? { path: editorFile } : {}) })}>{busy("editor") ? "Reading…" : "Ask the Editor"}</button>
           {error?.who === "editor" && <div className="error" role="alert">{error.text}</div>}
         </section>
-        <p className="hint">You can also just ask Petunia: "have the editor look at chapter 3" or "how was my week?"</p>
+        <section className="staff-card" aria-label="Researcher">
+          <div className="staff-head"><span className="staff-badge" aria-hidden="true">R</span><div><div className="staff-name">{researcher.name}</div><div className="staff-role">{researcher.role}</div></div></div>
+          <p>{researcher.description}</p>
+          <textarea aria-label="What should the Researcher look into?" rows={3} placeholder="e.g. How did medieval quarries move stone? or What are the best-reviewed co-op games this year?" value={topic} onChange={(e) => setTopic(e.target.value)} />
+          <button className="primary" disabled={busy("researcher") || !topic.trim()} onClick={() => run("researcher", { request: topic.trim() })}>{busy("researcher") ? "Searching the web…" : "Ask the Researcher"}</button>
+          {error?.who === "researcher" && <div className="error" role="alert">{error.text}</div>}
+          <div className="hint">Your question is sent to the model service, which runs the web searches. Reports are kept here and are not added to your memories unless you press "Save to memory".</div>
+        </section>
+        <p className="hint">You can also just ask Petunia: "have the editor look at chapter 3", "how was my week?" or "research how lighthouses work".</p>
       </div>
 
       <div className="staff-reports">
@@ -118,6 +138,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
             <div className="row">
               <button className="ghost outlined" onClick={() => setReportId(null)}>← All reports</button>
               <div className="spacer" />
+              {saved === report.id ? <span className="note" role="status">Saved to memory</span> : <button className="ghost outlined" onClick={() => save(report.id)}>Save to memory</button>}
               <button className="ghost danger" onClick={() => remove(report.id)}>Delete report</button>
             </div>
             <h2>{report.title}</h2>
@@ -128,10 +149,10 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
         ) : (
           <section aria-label="Reports">
             <div className="section-title">Reports</div>
-            {!state.reports.length && <div className="note">No reports yet. Ask the Advisor for a review of your week, or hand the Editor something you wrote.</div>}
+            {!state.reports.length && <div className="note">No reports yet. Ask the Advisor for a review of your week, hand the Editor something you wrote, or give the Researcher a question.</div>}
             {state.reports.map((r) => (
               <button key={r.id} className={"staff-row" + (r.read ? "" : " unread")} onClick={() => setReportId(r.id)}>
-                <span className="staff-badge small" aria-hidden="true">{r.staff === "advisor" ? "A" : "E"}</span>
+                <span className="staff-badge small" aria-hidden="true">{r.staff === "advisor" ? "A" : r.staff === "researcher" ? "R" : "E"}</span>
                 <span className="staff-row-title">{r.title}{!r.read && <span className="dot" aria-label="Not read yet" />}</span>
                 <span className="date">{when(r.created_at)}</span>
               </button>

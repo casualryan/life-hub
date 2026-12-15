@@ -39,7 +39,7 @@ const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "ke
 writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
 mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_ADBLOCK_LISTS: mock.url.replace(/\/v1$/, "/adlist.txt"), LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_FAKE_PROGRAMS: JSON.stringify([{ id: "a", name: "Steam", path: null, appId: null }, { id: "b", name: "Scrivener 3", path: null, appId: null }, { id: "c", name: "Uninstall Steam", path: null, appId: null }, { id: "d", name: "Calculator", path: null, appId: "x_1!App" }]), LIFEHUB_ADBLOCK_LISTS: mock.url.replace(/\/v1$/, "/adlist.txt"), LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -176,7 +176,7 @@ for (const name of ["Today", "Focus", "Writing progress", "From the Advisor", "W
 await page.waitForTimeout(400); // let the tab transition finish
 await shot("7-today.png");
 await tab("Apps");
-await page.getByText("Not built yet").waitFor();
+await page.locator(".apps").getByRole("button", { name: "Open Steam" }).waitFor();
 
 // Calendar and tasks. Tasks work before Google is connected.
 await tab("Calendar");
@@ -413,6 +413,40 @@ await page.getByRole("region", { name: "Reports" }).getByRole("button").first().
 await page.getByRole("button", { name: "Delete report" }).click();
 await page.getByRole("region", { name: "Reports" }).getByRole("button").first().waitFor();
 assert.equal(await page.getByRole("region", { name: "Reports" }).getByRole("button").count(), 2);
+
+// The Researcher: searches the web (through the model service), files a sourced report, and it can be kept as a memory.
+await page.getByLabel("What should the Researcher look into?").fill("how lighthouses work");
+await page.getByRole("region", { name: "Researcher" }).getByRole("button", { name: "Ask the Researcher" }).click();
+await reportView.getByRole("heading", { name: "Research: how lighthouses work" }).waitFor();
+await reportView.getByRole("link", { name: "Lighthouse Society" }).waitFor();
+await reportView.getByRole("link", { name: "Lamp history" }).waitFor(); // a cited page the text did not list is added under Sources
+assert.equal(await reportView.getByRole("link", { name: "Fresnel lenses" }).count(), 0, "a source already linked is not listed twice");
+await shot("32-researcher.png");
+await reportView.getByRole("button", { name: "Save to memory" }).click();
+await reportView.getByText("Saved to memory").waitFor();
+await page.getByRole("button", { name: "← All reports" }).click();
+await box.fill("research why the sea is salty");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "The report is in: Research: why the sea is salty" }).waitFor();
+await tab("Memory");
+await page.locator(".sidebar").getByRole("button", { name: /research/i }).click();
+
+// Apps tab: installed programs, search, open, pin.
+await tab("Apps");
+const apps = page.locator(".apps");
+await apps.getByRole("region", { name: "All programs" }).getByRole("button", { name: "Open Steam" }).waitFor();
+assert.equal(await apps.getByRole("button", { name: /^Open / }).count(), 3, "the uninstaller is left out");
+await apps.getByLabel("Search programs").fill("scr");
+await apps.getByText("1 found").waitFor();
+await apps.getByLabel("Search programs").press("Enter");
+await apps.getByText("Starting Scrivener 3…").waitFor();
+assert.deepEqual(await app.evaluate(() => globalThis.lifehubLaunched.slice()), ["Scrivener 3"]);
+await apps.getByLabel("Search programs").fill("");
+await apps.getByRole("region", { name: "Recently opened" }).getByRole("button", { name: "Open Scrivener 3" }).waitFor();
+await apps.getByRole("button", { name: "Pin Steam" }).click();
+await apps.getByRole("region", { name: "Pinned" }).getByRole("button", { name: "Open Steam" }).waitFor();
+await shot("33-apps.png");
+await tab("Staff");
 
 // Home: widgets filled from the rest of the app, then rearranged in edit mode.
 await tab("Home");

@@ -20,6 +20,8 @@ import type { Feed, NewsItem, NewsResult } from "../core/news.ts";
 import type { WritingProgress } from "../core/writing.ts";
 export type { Feed, LayoutItem, NewsItem, NewsResult, Weather, WeatherPlace, WidgetInfo, WritingProgress };
 export interface ReaderState { url: string; host: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; blocked: number; adblock: "on" | "off" | "loading" | "failed" }
+export interface ProgramInfo { id: string; name: string; icon: string | null }
+export interface ProgramsState { programs: ProgramInfo[]; pinned: string[]; recent: string[] }
 export interface HomeState { layout: LayoutItem[]; widgets: WidgetInfo[] }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
@@ -111,6 +113,10 @@ export const api = {
   staff: () => call<StaffState>("staff:state"),
   staffRun: (id: StaffId, req: StaffRequest = {}) => call<number>("staff:run", id, req),
   staffReport: (id: number) => call<StaffReport | null>("staff:report", id),
+  staffSaveReport: (id: number) => call<number>("staff:saveReport", id),
+  programsList: (fresh = false) => call<ProgramsState>("programs:list", fresh),
+  programsPin: (id: string, on: boolean) => call<ProgramsState>("programs:pin", id, on),
+  programsOpen: (id: string) => call<ProgramsState>("programs:open", id),
   staffRemoveReport: (id: number) => call<StaffState>("staff:removeReport", id),
   staffSetSchedule: (patch: Partial<AdvisorSchedule>) => call<StaffState>("staff:setSchedule", patch),
   staffChooseFile: () => call<string | null>("staff:chooseFile"),

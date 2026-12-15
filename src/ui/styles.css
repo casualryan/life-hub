@@ -558,3 +558,17 @@ body.focus-body { background: #05070f; overflow: hidden; }
 /* the title bar moves the window when Life Hub is not filling the screen */
 .topbar { -webkit-app-region: drag; }
 .topbar button, .topbar a, .topbar input, .topbar select, .topbar [role="button"] { -webkit-app-region: no-drag; }
+
+/* apps tab */
+.apps { display: flex; flex-direction: column; gap: 14px; }
+.apps section { display: flex; flex-direction: column; gap: 8px; }
+.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.app-tile { display: flex; align-items: center; border: 1px solid var(--line); border-radius: 12px; background: var(--well); }
+.app-tile:hover { border-color: var(--accent-line); }
+.app-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; }
+.app-open img { flex: none; }
+.app-letter { flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 700; display: grid; place-items: center; }
+.app-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.app-pin { flex: none; width: 34px; height: 34px; margin-right: 6px; border-radius: 8px; color: var(--dim); font-size: 16px; opacity: 0; }
+.app-tile:hover .app-pin, .app-pin:focus-visible, .app-pin.on { opacity: 1; }
+.app-pin.on { color: var(--accent); }

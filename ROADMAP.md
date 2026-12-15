@@ -4,10 +4,8 @@ Things asked for and not built yet, in the order they came up. Each is to be dis
 
 ## Next, already agreed
 
-1. **Researcher** (research mode): a member of staff who looks into a topic and reports back. Open question: are its summaries saved as memories?
-2. **Planner**: a member of staff for planning.
-3. **Apps tab**: a launcher for programs.
-4. **Clipboard history.**
+1. **Planner**: a member of staff for planning.
+2. **Clipboard history.**
 
 ## For later discussion (asked 15 December 2026)
 

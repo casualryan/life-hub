@@ -20,7 +20,17 @@ export type LlmMessage =
 /** The only thing the rest of the app knows about a language model. Swap implementations freely. */
 export interface ChatModel {
   /** `raw` is the provider's own record of the reply; hand it back on the assistant message for the next step. */
-  complete(messages: LlmMessage[], tools: ToolSpec[]): Promise<{ content: string; toolCalls: ToolCall[]; raw?: unknown[] }>;
+  complete(messages: LlmMessage[], tools: ToolSpec[], opts?: CompleteOptions): Promise<{ content: string; toolCalls: ToolCall[]; raw?: unknown[]; sources?: WebSource[] }>;
+}
+
+export interface CompleteOptions {
+  /** Let the model search the web itself (the provider runs the searches). */
+  webSearch?: boolean;
+}
+/** A web page the model cited. */
+export interface WebSource {
+  url: string;
+  title: string;
 }
 
 export interface ApiConfig {
@@ -54,7 +64,7 @@ async function post(cfg: ApiConfig, path: string, body: unknown): Promise<any> {
 export class OpenAIResponsesModel implements ChatModel {
   constructor(private cfg: ApiConfig) {}
 
-  async complete(messages: LlmMessage[], tools: ToolSpec[]) {
+  async complete(messages: LlmMessage[], tools: ToolSpec[], opts: CompleteOptions = {}) {
     const instructions = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
     const input: unknown[] = [];
     for (const m of messages) {
@@ -70,7 +80,9 @@ export class OpenAIResponsesModel implements ChatModel {
       model: this.cfg.model,
       ...(instructions ? { instructions } : {}),
       input,
-      ...(tools.length ? { tools: tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters, strict: false })) } : {}),
+      ...(tools.length || opts.webSearch
+        ? { tools: [...(opts.webSearch ? [{ type: "web_search" }] : []), ...tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters, strict: false }))] }
+        : {}),
     });
     const output: any[] = Array.isArray(data?.output) ? data.output : [];
     if (!output.length) throw new Error(data?.error?.message ?? "The model service returned an empty reply.");
@@ -83,7 +95,16 @@ export class OpenAIResponsesModel implements ChatModel {
       .filter((part: any) => part?.type === "output_text")
       .map((part: any) => part.text)
       .join("");
-    return { content, toolCalls, raw: output };
+    const sources: WebSource[] = [];
+    for (const o of output) {
+      if (o?.type !== "message") continue;
+      for (const part of o.content ?? []) {
+        for (const a of part?.annotations ?? []) {
+          if (a?.type === "url_citation" && /^https?:/.test(a.url ?? "") && !sources.some((s) => s.url === a.url)) sources.push({ url: a.url, title: String(a.title ?? a.url) });
+        }
+      }
+    }
+    return { content, toolCalls, raw: output, sources };
   }
 }
 

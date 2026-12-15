@@ -161,11 +161,11 @@ export interface StaffDesk {
 export const STAFF_TOOLS: ToolSpec[] = [
   {
     name: "ask_staff",
-    description: "Hand a job to a specialist on your staff. They do the work, and their full report is shown to the user under your reply (and kept on the Staff tab). This can take a minute. Use the Advisor for a review of the user's week or advice on where their time and projects stand; use the Editor for feedback on a piece of their writing (a file, a Scrivener project or part of one, or a memory).",
+    description: "Hand a job to a specialist on your staff. They do the work, and their full report is shown to the user under your reply (and kept on the Staff tab). This can take a minute. Use the Advisor for a review of the user's week or advice on where their time and projects stand; use the Editor for feedback on a piece of their writing (a file, a Scrivener project or part of one, or a memory); use the Researcher when the answer needs looking up on the web (current facts, how something works, comparisons, news): put the full question in `request`, with any context the Researcher needs, since it does not see this conversation.",
     parameters: {
       type: "object",
       properties: {
-        staff: { type: "string", enum: ["advisor", "editor"] },
+        staff: { type: "string", enum: ["advisor", "editor", "researcher"] },
         request: { type: "string", description: "What the user wants, in a full sentence that makes sense on its own, e.g. 'Is the pacing of chapter 3 too slow?'" },
         path: { type: "string", description: "Editor: full path of the file or .scriv project to read, when known (from find_files, list_folder, or the file the user has selected)." },
         part: { type: "string", description: "Editor: for a Scrivener project, the part id or document title to review." },
