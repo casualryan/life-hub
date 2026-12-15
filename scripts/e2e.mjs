@@ -437,6 +437,14 @@ await tab("Staff");
 await page.getByRole("region", { name: "Planner" }).getByRole("button", { name: /Planner/ }).first().click();
 await page.getByLabel("What should the Planner plan?").fill("finishing chapter 8");
 await page.getByRole("region", { name: "Planner" }).getByRole("button", { name: "Ask the Planner" }).click();
+// It asks before it plans, and what it asks comes from the calendar.
+const questions = page.getByLabel("The Planner's questions");
+await questions.getByText("How long should each writing session be?").waitFor();
+await questions.getByText("Saturday already has Dinner with Sam. Skip that evening?").waitFor();
+assert.equal(await page.getByRole("heading", { name: "Plan: finishing chapter 8" }).count(), 0, "no plan before the questions are answered");
+await shot("35-planner-questions.png");
+await questions.getByLabel("Your answers").fill("An hour. Yes, skip Saturday evening.");
+await questions.getByRole("button", { name: "Answer", exact: true }).click();
 await reportView.getByRole("heading", { name: "Plan: finishing chapter 8" }).waitFor();
 const suggested = reportView.getByRole("region", { name: "Suggested by the Planner" });
 await suggested.getByText("Write chapter 8").waitFor();
@@ -450,7 +458,24 @@ await suggested.getByRole("button", { name: "Tick something to add" }).waitFor()
 await suggested.getByRole("checkbox").nth(2).check();
 await suggested.getByRole("button", { name: "Add 1 to my tasks" }).waitFor(); // the unticked one is still on offer
 await suggested.getByRole("checkbox").nth(2).uncheck();
+// Asking for a change rewrites the plan: what was added stays, the rest is replaced.
+await reportView.getByLabel("Ask the Planner for changes").fill("Move it to mornings");
+await reportView.getByRole("button", { name: "Change the plan" }).click();
+await suggested.getByText("Write chapter 8 (morning)").waitFor();
+assert.equal(await suggested.getByText("Buy index cards").count(), 0, "suggestions that were not added are replaced");
+assert.equal(await suggested.getByText("Added", { exact: true }).count(), 2);
+assert.equal(await suggested.getByRole("checkbox").count(), 3, "two added, one new");
+await shot("36-planner-changed.png");
 await page.getByRole("button", { name: "← All reports" }).click();
+await page.getByRole("region", { name: "Reports" }).getByText("Plan: finishing chapter 8").first().waitFor();
+assert.equal(await page.getByRole("region", { name: "Reports" }).getByText("Plan: finishing chapter 8").count(), 1, "a changed plan is still one report");
+// Through Petunia: she passes the Planner's questions on, then the answers back.
+await box.fill("plan my week around daily writing");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "How long should each writing session be?" }).waitFor();
+await box.fill("my answers: an hour, mornings are fine");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "The report is in: Plan: my week around daily writing" }).waitFor();
 assert.ok(JSON.stringify(mock.state).includes("Write chapter 8") && JSON.stringify(mock.state).includes("Outline chapter 8") && !JSON.stringify(mock.state).includes("index cards"), "the ticked suggestions went to Google Calendar, the unticked one did not");
 
 // Apps tab: installed programs, search, open, pin.

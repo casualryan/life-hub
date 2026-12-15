@@ -222,7 +222,9 @@ const PLANNER_PROMPT = [
   "Make the plan fit the life in front of you: work around existing events, do not stack a day that is already full, keep sessions short enough to actually happen (hobby time, not a job), and put the first step soon.",
   "For every concrete step, also record it with propose_task (a to-do, with a due day if it has one) or propose_event (a block of time on the calendar, with start and end). At most 12. These are suggestions the user ticks and adds themselves: never say something was added, scheduled or booked.",
   "Before proposing an event at a specific time, make sure nothing on the calendar clashes with it.",
-  "If the request is too vague to plan (no goal, or no sense of when), write the plan for the most likely reading and say in one line what you assumed.",
+  "Work the plan out WITH the user. On your first turn, read what you were given, then (when ask_user is available) ask up to three short, specific questions about what you cannot know and what would change the plan: how long a session should be, what time of day suits them, which days are off limits, what 'done' looks like. Base the questions on what you saw: name the actual clashes and busy days (\"Thursday evening has D&D at Paul's; skip writing that day or do a short one before?\"). Never ask something the calendar, tasks or their message already answers, and never ask more than three at once.",
+  "Once they have answered, write the plan. Ask a second round only if an answer opened a real fork. If they tell you to just plan it, or ask_user is not available, plan with sensible assumptions and state them in one line.",
+  "After a plan, the user may ask for changes. Then write the whole plan again with the changes and propose the steps again; your earlier suggestions that were not added are replaced by the new ones.",
   "Structure the report as:",
   "## The plan - numbered steps in order, each with its day (and time, if it has one), one line each.",
   "## Why this way - two or three sentences on the reasoning: the order, the pacing, what you worked around.",
@@ -235,7 +237,24 @@ const PLAN_TOOLS: ToolSpec[] = [
   { name: "propose_task", description: "Suggest a to-do for the user to add. Nothing is added until they choose to.", parameters: { type: "object", properties: { title: { type: "string" }, due: { type: "string", description: "A day (2026-12-15) or local time (2026-12-15T15:00), if it has a deadline." }, notes: { type: "string" } }, required: ["title"] } },
   { name: "propose_event", description: "Suggest a block of time for the user to put on their calendar. Nothing is added until they choose to.", parameters: { type: "object", properties: { title: { type: "string" }, start: { type: "string", description: "Local time, 2026-12-15T15:00 (or a day for all-day)." }, end: { type: "string" }, description: { type: "string" } }, required: ["title", "start"] } },
 ];
+const ASK_TOOL: ToolSpec = { name: "ask_user", description: "Ask the user up to three short questions and wait for their answers before planning. Ends your turn.", parameters: { type: "object", properties: { questions: { type: "array", items: { type: "string" }, description: "One to three questions, each a single sentence." } }, required: ["questions"] } };
 const MAX_PROPOSALS = 12;
+const MAX_QUESTION_ROUNDS = 2;
+
+/** One step of a planning conversation: either the Planner's questions, or a plan. */
+export interface PlanTurn {
+  sessionId: number;
+  questions: string[] | null;
+  reportId: number | null;
+}
+interface PlanSession {
+  id: number;
+  request: string;
+  turns: { role: "planner" | "user"; kind?: "questions" | "plan"; text: string }[];
+  report_id: number | null;
+  awaiting: boolean;
+  updated_at: string;
+}
 
 const EDITOR_PROMPT = [
   "You are the Editor. The user writes for their own enjoyment (stories, chapters, ideas, notes) and has asked for your feedback.",
@@ -265,6 +284,8 @@ const READ_TOOLS: ToolSpec[] = [
 
 export class Staff {
   private busy = new Set<StaffId>();
+  /** Questions the Planner asked in the run that is under way (which ends its turn). */
+  private asked: string[] | null = null;
   /** What the Planner has suggested so far in the run that is under way. */
   private drafts: Omit<Proposal, "id" | "report_id" | "status">[] = [];
 
@@ -278,6 +299,14 @@ export class Staff {
       content TEXT NOT NULL,
       read INTEGER NOT NULL DEFAULT 0,
       scheduled INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.exec(`CREATE TABLE IF NOT EXISTS plan_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      updated_at TEXT NOT NULL,
+      request TEXT NOT NULL,
+      turns TEXT NOT NULL DEFAULT '[]',
+      report_id INTEGER,
+      awaiting INTEGER NOT NULL DEFAULT 0
     )`);
     db.exec(`CREATE TABLE IF NOT EXISTS staff_proposals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -423,6 +452,80 @@ export class Staff {
     };
   }
 
+  private session(id: number): PlanSession | null {
+    const r = this.db.prepare("SELECT * FROM plan_sessions WHERE id = ?").get(id) as any;
+    return r ? { id: r.id, request: r.request, turns: JSON.parse(r.turns), report_id: r.report_id, awaiting: !!r.awaiting, updated_at: r.updated_at } : null;
+  }
+  /** The planning conversation that is waiting for the user's answers, if there is a recent one. */
+  openPlan(now = new Date()): { sessionId: number; request: string; questions: string[] } | null {
+    const r = this.db.prepare("SELECT id FROM plan_sessions WHERE awaiting = 1 ORDER BY id DESC LIMIT 1").get() as { id: number } | undefined;
+    const s = r ? this.session(r.id) : null;
+    if (!s || now.getTime() - new Date(s.updated_at).getTime() > 12 * 3600_000) return null;
+    const last = s.turns.at(-1);
+    return last?.kind === "questions" ? { sessionId: s.id, request: s.request, questions: last.text.split("\n").map((l) => l.replace(/^\d+\.\s*/, "")).filter(Boolean) } : null;
+  }
+  /** Drops a planning conversation that is waiting for answers (the user started over). */
+  closePlan(sessionId: number): void {
+    this.db.prepare("UPDATE plan_sessions SET awaiting = 0 WHERE id = ?").run(sessionId);
+  }
+  sessionForReport(reportId: number): number | null {
+    return (this.db.prepare("SELECT id FROM plan_sessions WHERE report_id = ? ORDER BY id DESC LIMIT 1").get(reportId) as { id: number } | undefined)?.id ?? null;
+  }
+
+  /**
+   * One step of planning together: start with a request, or continue a conversation with an answer
+   * or a change. The Planner either asks a few questions or writes (or rewrites) the plan.
+   */
+  async plan(input: { request?: string; sessionId?: number; reportId?: number; answer?: string }, now = new Date()): Promise<PlanTurn> {
+    if (this.busy.has("planner")) throw new Error("The Planner is already working on something. Try again in a moment.");
+    this.busy.add("planner");
+    try {
+      const existingId = input.sessionId ?? (input.reportId ? this.sessionForReport(input.reportId) : null);
+      let s = existingId ? this.session(existingId) : null;
+      if (existingId && !s) throw new Error("That planning conversation no longer exists. Start a new plan.");
+      if (s) {
+        const said = (input.answer ?? "").trim();
+        if (!said) throw new Error("Say something to the Planner first.");
+        s.turns.push({ role: "user", text: said });
+      } else {
+        const asked = (input.request ?? "").trim();
+        if (!asked) throw new Error("Tell the Planner what you want to plan.");
+        const res = this.db.prepare("INSERT INTO plan_sessions(updated_at, request) VALUES(?, ?)").run(now.toISOString(), asked);
+        s = { id: Number(res.lastInsertRowid), request: asked, turns: [], report_id: null, awaiting: false, updated_at: now.toISOString() };
+      }
+      const job = await this.plannerJob({ request: s.request }, now);
+      const rounds = s.turns.filter((t) => t.kind === "questions").length;
+      const earlier: LlmMessage[] = s.turns.map((t) => (t.role === "user" ? { role: "user", content: t.text } : { role: "assistant", content: t.kind === "questions" ? "I asked:\n" + t.text : t.text }));
+      this.drafts = [];
+      this.asked = null;
+      const content = await this.work(job.system, job.user, rounds < MAX_QUESTION_ROUNDS ? [...job.tools, ASK_TOOL] : job.tools, false, earlier);
+      const asked = this.asked as string[] | null;
+      const drafts = this.drafts;
+      this.asked = null;
+      this.drafts = [];
+      const save = (awaiting: boolean) => this.db.prepare("UPDATE plan_sessions SET updated_at = ?, turns = ?, report_id = ?, awaiting = ? WHERE id = ?").run(now.toISOString(), JSON.stringify(s!.turns), s!.report_id, awaiting ? 1 : 0, s!.id);
+      if (asked) {
+        s.turns.push({ role: "planner", kind: "questions", text: asked.map((q, i) => `${i + 1}. ${q}`).join("\n") });
+        save(true);
+        return { sessionId: s.id, questions: asked, reportId: null };
+      }
+      s.turns.push({ role: "planner", kind: "plan", text: content });
+      if (s.report_id && this.getReport(s.report_id)) {
+        // A revised plan replaces the old one, and its suggestions replace the ones not yet added.
+        this.db.prepare("UPDATE staff_reports SET content = ?, created_at = ? WHERE id = ?").run(content, now.toISOString(), s.report_id);
+        this.db.prepare("DELETE FROM staff_proposals WHERE report_id = ? AND status = 'pending'").run(s.report_id);
+      } else {
+        s.report_id = Number(this.db.prepare("INSERT INTO staff_reports(created_at, staff, title, request, content, scheduled) VALUES(?, 'planner', ?, ?, ?, 0)").run(now.toISOString(), job.title, job.request, content).lastInsertRowid);
+      }
+      const add = this.db.prepare("INSERT INTO staff_proposals(report_id, kind, title, at, args) VALUES(?, ?, ?, ?, ?)");
+      for (const d of drafts) add.run(s.report_id, d.kind, d.title, d.when, JSON.stringify(d.args));
+      save(false);
+      return { sessionId: s.id, questions: null, reportId: s.report_id };
+    } finally {
+      this.busy.delete("planner");
+    }
+  }
+
   private async plannerJob(req: StaffRequest, now: Date) {
     const asked = (req.request ?? "").trim();
     if (!asked) throw new Error("Tell the Planner what you want to plan.");
@@ -471,10 +574,10 @@ export class Staff {
   }
 
   /** The specialist's own loop: think, use read-only tools, write the report. */
-  private async work(system: string, user: string, tools: ToolSpec[], web = false): Promise<string> {
+  private async work(system: string, user: string, tools: ToolSpec[], web = false, earlier: LlmMessage[] = []): Promise<string> {
     const sources: WebSource[] = [];
     const model = this.deps.getModel();
-    const messages: LlmMessage[] = [{ role: "system", content: system }, { role: "user", content: user }];
+    const messages: LlmMessage[] = [{ role: "system", content: system }, { role: "user", content: user }, ...earlier];
     for (let step = 0; step < MAX_STEPS; step++) {
       // On the last step no tools are offered, so a report always comes out.
       let out;
@@ -506,6 +609,7 @@ export class Staff {
         }
         messages.push({ role: "tool", toolCallId: call.id, content: JSON.stringify(result) });
       }
+      if (this.asked) return ""; // the Planner asked the user something: its turn is over
     }
     throw new Error("That took too many steps to finish. Try asking about a smaller piece.");
   }
@@ -519,6 +623,12 @@ export class Staff {
       const to = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(args.to)) ? args.to + "T23:59" : args.to);
       if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error("Give from and to as 2026-12-15 or 2026-12-15T15:00.");
       return { events: (await cal.listEvents(from, to)).slice(0, 120).map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay || undefined })) };
+    }
+    if (name === "ask_user") {
+      const questions = (Array.isArray(args.questions) ? args.questions : [args.questions]).map((q: unknown) => String(q ?? "").trim()).filter(Boolean).slice(0, 3);
+      if (!questions.length) throw new Error("ask_user needs at least one question.");
+      this.asked = questions;
+      return { asked: true };
     }
     if (name === "propose_task" || name === "propose_event") {
       if (this.drafts.length >= MAX_PROPOSALS) throw new Error(`That is already ${MAX_PROPOSALS} suggestions, which is the most a plan may have.`);

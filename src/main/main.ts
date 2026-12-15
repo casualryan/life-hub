@@ -31,7 +31,7 @@ import { HomeStore, WIDGETS } from "../core/home.ts";
 import { OPEN_METEO, WeatherService } from "../core/weather.ts";
 import { localFeed, News, SUGGESTED_FEEDS } from "../core/news.ts";
 import { Writing } from "../core/writing.ts";
-import { Staff, STAFF, type StaffId, type StaffRequest } from "../core/staff.ts";
+import { type PlanTurn, Staff, STAFF, type StaffId, type StaffRequest } from "../core/staff.ts";
 import { FilePlans, looksSecret } from "../core/fileops.ts";
 import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
@@ -183,6 +183,13 @@ const assistant = new Assistant(db, memory, changes, getModel, { plans, places: 
 }, {
   members: () => STAFF,
   run: (id, req) => runStaff(id as StaffId, req),
+  plan: async (input) => {
+    const turn = await runPlan(input);
+    const report = turn.reportId ? staff.getReport(turn.reportId) : null;
+    return { sessionId: turn.sessionId, questions: turn.questions, report: report ? { id: report.id, title: report.title, content: report.content } : null };
+  },
+  openPlan: () => staff.openPlan(),
+  closePlan: (id) => staff.closePlan(id),
 });
 
 // Notifications for what is on Google Calendar: reminders at their moment, other timed events ten minutes ahead.
@@ -449,6 +456,15 @@ const staffState = () => ({ members: STAFF, reports: staff.reports().map(({ cont
 const staffChanged = () => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send("staff:changed");
 };
+async function runPlan(input: { request?: string; sessionId?: number; reportId?: number; answer?: string }): Promise<PlanTurn> {
+  const job = staff.plan(input);
+  staffChanged();
+  try {
+    return await job;
+  } finally {
+    staffChanged();
+  }
+}
 async function runStaff(id: StaffId, req: StaffRequest) {
   const job = staff.run(id, req);
   staffChanged(); // show "working" straight away
@@ -814,6 +830,12 @@ const handlers: Record<string, Handler> = {
       staffChanged();
     }
     return report;
+  },
+  "staff:plan": (input) => runPlan(input ?? {}),
+  "staff:planOpen": () => staff.openPlan(),
+  "staff:planClose": (sessionId: number) => {
+    staff.closePlan(Number(sessionId));
+    staffChanged();
   },
   "staff:proposals": (reportId: number) => staff.proposals(Number(reportId)),
   // The user ticked suggestions from the Planner: Life Hub (not the Planner) adds them, each with an Undo.

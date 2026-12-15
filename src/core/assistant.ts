@@ -156,16 +156,21 @@ export const FOCUS_TOOLS: ToolSpec[] = [
 export interface StaffDesk {
   members: () => { id: string; name: string; role: string }[];
   run: (id: string, req: { request?: string; path?: string; part?: string; itemId?: number }) => Promise<{ id: number; title: string; content: string }>;
+  /** Planning is a conversation: the Planner may ask questions before it writes the plan. */
+  plan?: (input: { request?: string; sessionId?: number; answer?: string }) => Promise<{ sessionId: number; questions: string[] | null; report: { id: number; title: string; content: string } | null }>;
+  openPlan?: () => { sessionId: number } | null;
+  closePlan?: (sessionId: number) => void;
 }
 
 export const STAFF_TOOLS: ToolSpec[] = [
   {
     name: "ask_staff",
-    description: "Hand a job to a specialist on your staff. They do the work, and their full report is shown to the user under your reply (and kept on the Staff tab). This can take a minute. Use the Advisor for a review of the user's week or advice on where their time and projects stand; use the Editor for feedback on a piece of their writing (a file, a Scrivener project or part of one, or a memory); use the Researcher when the answer needs looking up on the web (current facts, how something works, comparisons, news): put the full question in `request`, with any context the Researcher needs, since it does not see this conversation; use the Planner when the user wants a plan for a goal or a stretch of time (\"plan my week\", \"how do I get this draft done by March\"): it suggests to-dos and calendar blocks that the user then adds themselves from the report, so do not add them yourself as well.",
+    description: "Hand a job to a specialist on your staff. They do the work, and their full report is shown to the user under your reply (and kept on the Staff tab). This can take a minute. Use the Advisor for a review of the user's week or advice on where their time and projects stand; use the Editor for feedback on a piece of their writing (a file, a Scrivener project or part of one, or a memory); use the Researcher when the answer needs looking up on the web (current facts, how something works, comparisons, news): put the full question in `request`, with any context the Researcher needs, since it does not see this conversation; use the Planner when the user wants a plan for a goal or a stretch of time (\"plan my week\", \"how do I get this draft done by March\"): it suggests to-dos and calendar blocks that the user then adds themselves from the report, so do not add them yourself as well. The Planner usually answers first with a few questions for the user: relay them, then call it again with the user's answers in `request`. Set `new_plan` only when the user starts a different plan instead of answering.",
     parameters: {
       type: "object",
       properties: {
         staff: { type: "string", enum: ["advisor", "editor", "researcher", "planner"] },
+        new_plan: { type: "boolean", description: "Planner only: the user is starting a different plan, not answering the Planner's questions." },
         request: { type: "string", description: "What the user wants, in a full sentence that makes sense on its own, e.g. 'Is the pacing of chapter 3 too slow?'" },
         path: { type: "string", description: "Editor: full path of the file or .scriv project to read, when known (from find_files, list_folder, or the file the user has selected)." },
         part: { type: "string", description: "Editor: for a Scrivener project, the part id or document title to review." },
@@ -464,6 +469,16 @@ export class Assistant {
         if (!this.staff) throw new Error("There is no staff here");
         const member = this.staff.members().find((m) => m.id === args.staff);
         if (!member) throw new Error(`There is no "${args.staff}" on the staff.`);
+        if (member.id === "planner" && this.staff.plan) {
+          const open = this.staff.openPlan?.() ?? null;
+          if (open && args.new_plan) this.staff.closePlan?.(open.sessionId);
+          const said = String(args.request ?? "");
+          const turn = await this.staff.plan(open && !args.new_plan ? { sessionId: open.sessionId, answer: said } : { request: said });
+          if (turn.questions) return { planner_needs_answers: true, questions: turn.questions, note: "Ask the user exactly these questions as a short numbered list and nothing else. When they answer, call ask_staff with staff \"planner\" again and put their answers, in their words, in request." };
+          const plan = turn.report!;
+          actions.push({ type: "report", summary: `${member.name}: ${plan.title}`, reportId: plan.id });
+          return { done: true, report_id: plan.id, title: plan.title, report: plan.content, note: "The full plan and its suggestions are already shown to the user under your reply. Do not repeat them, and do not add the suggestions yourself. If the user wants something changed, they can say so on the Staff tab under the plan." };
+        }
         const path = args.path ? String(args.path) : member.id === "editor" && !args.memory_id && ui?.selectedFile && /\b(this|selected)\b/i.test(String(args.request ?? "")) ? ui.selectedFile : undefined;
         const report = await this.staff.run(member.id, { request: args.request ? String(args.request) : undefined, path, part: args.part ? String(args.part) : undefined, itemId: args.memory_id ? Number(args.memory_id) : undefined });
         actions.push({ type: "report", summary: `${member.name}: ${report.title}`, reportId: report.id });

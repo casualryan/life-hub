@@ -38,6 +38,14 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
     if (editorFile) setOpen("editor");
   }, [editorFile]);
   const [saved, setSaved] = useState<number | null>(null);
+  const [planOpen, setPlanOpen] = useState<{ sessionId: number; request: string; questions: string[] } | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [change, setChange] = useState("");
+  const [version, setVersion] = useState(0);
+  const working = state?.working.join(",") ?? "";
+  useEffect(() => {
+    void api.staffPlanOpen().then(setPlanOpen);
+  }, [working]);
   const [error, setError] = useState<{ who: StaffId; text: string } | null>(null);
 
   useEffect(() => {
@@ -52,7 +60,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
     let stale = false;
     api.staffReport(reportId).then((r) => { if (!stale) setReport(r); });
     return () => { stale = true; };
-  }, [reportId]);
+  }, [reportId, version]);
 
   const reportRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -73,6 +81,23 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
       }
     } catch (e) {
       setError({ who: id, text: (e as Error).message });
+    }
+  };
+  /** One step with the Planner: it comes back with questions, or with the plan. */
+  const plan = async (input: { request?: string; sessionId?: number; reportId?: number; answer?: string }) => {
+    setError(null);
+    try {
+      const turn = await api.staffPlan(input);
+      setGoal("");
+      setAnswer("");
+      setChange("");
+      setPlanOpen(await api.staffPlanOpen());
+      if (turn.reportId) {
+        setReportId(turn.reportId);
+        setVersion((v) => v + 1);
+      }
+    } catch (e) {
+      setError({ who: "planner", text: (e as Error).message });
     }
   };
   const remove = async (id: number) => {
@@ -148,11 +173,24 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
         </section>
 
         <section className={"staff-card" + (open === "planner" ? " open" : "")} aria-label="Planner">
-          {head(plannerMember, "P", "Nothing is added to your tasks or calendar by the Planner. Its suggestions appear under the report with tick boxes, and you add the ones you want.")}
-          {open === "planner" && (
+          {head(plannerMember, "P", "The Planner looks at your calendar and tasks, asks a few questions, then writes the plan. Nothing is added to your tasks or calendar by the Planner: its suggestions appear under the plan with tick boxes, and you add the ones you want.")}
+          {open === "planner" && planOpen && (
+            <div className="plan-questions" aria-label="The Planner's questions">
+              <div className="staff-asked">Planning: {planOpen.request}</div>
+              <ol>{planOpen.questions.map((q, i) => <li key={i}>{q}</li>)}</ol>
+              <textarea aria-label="Your answers" rows={3} placeholder="Answer in your own words, in any order" value={answer} onChange={(e) => setAnswer(e.target.value)} />
+              <div className="row">
+                <button className="primary" disabled={busy("planner") || !answer.trim()} onClick={() => plan({ sessionId: planOpen.sessionId, answer: answer.trim() })}>{busy("planner") ? "Planning…" : "Answer"}</button>
+                <button className="ghost outlined" disabled={busy("planner")} onClick={() => plan({ sessionId: planOpen.sessionId, answer: "Just make the plan with sensible assumptions, and tell me what you assumed." })}>Just make the plan</button>
+                <div className="spacer" />
+                <button className="ghost" disabled={busy("planner")} onClick={async () => { await api.staffPlanClose(planOpen.sessionId); setPlanOpen(null); }}>Start over</button>
+              </div>
+            </div>
+          )}
+          {open === "planner" && !planOpen && (
             <>
               <textarea aria-label="What should the Planner plan?" rows={2} placeholder="e.g. Plan my week around writing, or Get the Fox novel draft done by March" value={goal} onChange={(e) => setGoal(e.target.value)} />
-              <button className="primary" disabled={busy("planner") || !goal.trim()} onClick={() => run("planner", { request: goal.trim() })}>{busy("planner") ? "Planning…" : "Ask the Planner"}</button>
+              <button className="primary" disabled={busy("planner") || !goal.trim()} onClick={() => plan({ request: goal.trim() })}>{busy("planner") ? "Planning…" : "Ask the Planner"}</button>
             </>
           )}
           {error?.who === "planner" && <div className="error" role="alert">{error.text}</div>}
@@ -183,7 +221,13 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
             <div className="date">{state.members.find((m) => m.id === report.staff)?.name} · {when(report.created_at)}{report.scheduled ? " · scheduled" : ""}</div>
             {report.request && <div className="staff-asked">You asked: {report.request}</div>}
             <Rich text={report.content} />
-            <Proposals reportId={report.id} />
+            <Proposals key={version} reportId={report.id} />
+            {report.staff === "planner" && (
+              <div className="plan-change">
+                <textarea aria-label="Ask the Planner for changes" rows={2} placeholder="Want something different? e.g. Move the sessions to mornings, or Leave Friday free" value={change} onChange={(e) => setChange(e.target.value)} />
+                <button className="ghost outlined" disabled={busy("planner") || !change.trim()} onClick={() => plan({ reportId: report.id, answer: change.trim() })}>{busy("planner") ? "Planning…" : "Change the plan"}</button>
+              </div>
+            )}
           </article>
         ) : (
           <section aria-label="Reports">
