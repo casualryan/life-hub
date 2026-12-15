@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { api, type OpenAppInfo } from "./api.ts";
 
 const keyOf = (a: OpenAppInfo) => (a.hwnd ? `w${a.hwnd}` : `p${a.pid}`);
@@ -9,6 +9,15 @@ export function AppsStrip({ iconsOnly, minHeight = 0, homeButton = false }: { ic
   const [error, setError] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const bar = useRef<HTMLElement>(null);
+  const [tick, setTick] = useState(0);
+  /** The right-click menu, and (in backdrop mode) the list of a program's windows. Drawn by Windows itself, so it shows above every window. */
+  const menu = (e: ReactMouseEvent, wins: OpenAppInfo[], pick = false) => {
+    e.preventDefault();
+    setOpenGroup(null);
+    setError(null);
+    const at = pick ? (e.currentTarget as HTMLElement).getBoundingClientRect() : null;
+    void api.stripMenu({ windows: wins.map((w) => ({ hwnd: w.hwnd, pid: w.pid })), x: at ? at.left : e.clientX, y: at ? at.top : e.clientY, pick });
+  };
 
   useEffect(() => {
     let stop = false;
@@ -24,7 +33,10 @@ export function AppsStrip({ iconsOnly, minHeight = 0, homeButton = false }: { ic
       clearInterval(t);
       window.removeEventListener("focus", load);
     };
-  }, [iconsOnly]);
+  }, [iconsOnly, tick]);
+  // A menu action finished (a window closed, minimized...): look again; or it failed: say so.
+  useEffect(() => window.lifehub.on("strip:refresh", () => setTick((n) => n + 1)), []);
+  useEffect(() => window.lifehub.on("strip:problem", (text: string) => setError(text)), []);
   useEffect(() => {
     if (!openGroup) return;
     const away = (e: MouseEvent) => { if (!bar.current?.contains(e.target as Node)) setOpenGroup(null); };
@@ -68,7 +80,8 @@ export function AppsStrip({ iconsOnly, minHeight = 0, homeButton = false }: { ic
                 aria-label={wins.length === 1 ? wins[0].title : `${wins[0].name}: ${wins.length} windows`}
                 aria-haspopup={wins.length > 1 ? "menu" : undefined}
                 aria-expanded={wins.length > 1 ? openGroup === k : undefined}
-                onClick={() => (wins.length === 1 ? go(wins[0]) : setOpenGroup(openGroup === k ? null : k))}
+                onClick={(e) => (wins.length === 1 ? go(wins[0]) : homeButton ? menu(e, wins, true) : setOpenGroup(openGroup === k ? null : k))}
+                onContextMenu={(e) => menu(e, wins)}
               >
                 {icon(wins[0], 28)}
                 {wins.length > 1 && <span className="strip-count" aria-hidden="true">{wins.length}</span>}
@@ -91,7 +104,7 @@ export function AppsStrip({ iconsOnly, minHeight = 0, homeButton = false }: { ic
       <span className="strip-label">Open</span>
       <div className="strip-items">
         {(apps ?? []).map((a) => (
-          <button key={keyOf(a)} className="strip-app" title={a.title} onClick={() => go(a)}>
+          <button key={keyOf(a)} className="strip-app" title={a.title} onClick={() => go(a)} onContextMenu={(e) => menu(e, [a])}>
             {icon(a, 16)}
             <span className="strip-title">{a.title}</span>
           </button>

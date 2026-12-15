@@ -678,6 +678,26 @@ await big.waitFor();
 await big.locator("img").click({ position: { x: 5, y: 300 } }); // beside it: closes
 await big.waitFor({ state: "detached" });
 
+// Right-click menus on the strip are native Windows menus (drawn above every window).
+const menuLabels = () => app.evaluate(() => globalThis.lifehubMenu?.labels ?? null);
+const menuClick = (label) => app.evaluate((_e, l) => globalThis.lifehubMenu.click(l), label);
+const ops = () => app.evaluate(() => globalThis.lifehubWindowOps.slice());
+await strip.getByRole("button", { name: "Inbox - Google Chrome" }).click({ button: "right" });
+await until(async () => (await menuLabels())?.includes("Switch to"), "menu for one window");
+assert.deepEqual(await menuLabels(), ["(Inbox - Google Chrome)", "Switch to"]); // the older window list knows no more about it
+await menuClick("Switch to");
+await until(async () => (await app.evaluate(() => globalThis.lifehubActivated)).at(-1) === 1001, "switched from the menu");
+await strip.getByRole("button", { name: "opera: 2 windows" }).click({ button: "right" });
+await until(async () => (await menuLabels())?.some((l) => l.startsWith("Close all")), "menu for a program with two windows");
+assert.deepEqual(await menuLabels(), ["(opera (2 windows))", "Gmail - Opera > Switch to", "Gmail - Opera > Minimize", "Gmail - Opera > Maximize", "Gmail - Opera > Close window", "YouTube - Opera > Switch to", "YouTube - Opera > Minimize", "YouTube - Opera > Maximize", "YouTube - Opera > Close window", "Close all 2 windows"]);
+await menuClick("YouTube - Opera > Minimize");
+await menuClick("Gmail - Opera > Close window");
+await until(async () => (await ops()).length === 2, "menu actions ran");
+assert.deepEqual(await ops(), ["minimize 501", "close 502"]);
+await menuClick("Close all 2 windows");
+await until(async () => (await ops()).length === 4, "close all");
+assert.deepEqual((await ops()).slice(2), ["close 502", "close 501"]);
+
 // Overlay: shortcuts are saved, quick capture reaches Petunia and the main window updates by itself.
 await page.getByRole("button", { name: "Settings" }).click();
 assert.equal(await page.getByLabel("Show or hide Life Hub").inputValue(), "Ctrl+Alt+Space");

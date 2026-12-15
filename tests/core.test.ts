@@ -1165,6 +1165,9 @@ describe("apps strip: every window", () => {
     expect(await lister.activate(999_999_999)).toBe("gone");
     // Backdrop mode's requests: hide the taskbar (if this machine shows one), keep it hidden, put it back.
     expect(await lister.sendToBack(999_999_999)).toBe("gone");
+    expect(await lister.windowDo("minimize", 999_999_999)).toBe("gone");
+    expect(await lister.windowState(999_999_999)).toBe("gone");
+    if (list[0]) expect(["minimized", "maximized", "normal"]).toContain(await lister.windowState(list[0].hwnd));
     const hid = await lister.taskbar(false);
     console.log("taskbar hide on this machine:", hid);
     expect(["hidden", "none"]).toContain(hid);

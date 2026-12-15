@@ -30,7 +30,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state" | "backdrop:changed", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state" | "backdrop:changed" | "strip:refresh" | "strip:problem", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -104,6 +104,7 @@ export const api = {
   readerBounds: (rect: { x: number; y: number; width: number; height: number }) => call<void>("reader:bounds", rect),
   backdropSet: (on: boolean) => call<Settings>("backdrop:set", on),
   backdropConfirm: () => call<Settings>("backdrop:confirm"),
+  stripMenu: (req: { windows: { hwnd: number; pid: number }[]; x: number; y: number; pick?: boolean }) => call<void>("strip:menu", req),
   backdropFront: () => call<void>("backdrop:front"),
   backdropStay: () => call<void>("backdrop:stay"),
   backdropRestore: () => call<Settings>("backdrop:restore"),

@@ -17,7 +17,7 @@ import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, transcribe } from "../core/llm.ts";
-import { activateApp, activateWindowScript, SHOW_TASKBAR_SCRIPT, listOpenApps, parseWindowList, powershell, WindowLister, type OpenApp } from "../core/apps.ts";
+import { type WindowAction, activateApp, activateWindowScript, SHOW_TASKBAR_SCRIPT, listOpenApps, parseWindowList, powershell, WindowLister, type OpenApp } from "../core/apps.ts";
 import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
@@ -716,33 +716,12 @@ const handlers: Record<string, Handler> = {
         apps = await listOpenApps([process.pid]);
       }
     }
+    lastApps = apps;
     const big = kvGet(db, "stripIcons") === "1";
     return Promise.all(apps.map(async (a) => ({ ...a, icon: await iconFor(a.path, big) })));
   },
-  "apps:activate": async (target: { hwnd?: number; pid?: number }) => {
-    const hwnd = Number(target?.hwnd) || 0;
-    const pid = Number(target?.pid) || 0;
-    if (process.env.LIFEHUB_FAKE_APPS) {
-      if (pid === 4242) throw new Error("That program's window is no longer open.");
-      activatedInTest.push(hwnd || pid);
-      return;
-    }
-    if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
-    if (!hwnd) return activateApp(pid);
-    let answer = "denied";
-    try {
-      if (windowLister.usable) answer = await windowLister.activate(hwnd);
-    } catch {}
-    if (answer === "gone") throw new Error("That window is no longer open.");
-    if (answer !== "ok") {
-      // Windows only lets a freshly started program take the foreground, so try once more that way.
-      try {
-        await powershell(activateWindowScript(hwnd));
-      } catch {
-        throw new Error("That window is no longer open.");
-      }
-    }
-  },
+  "apps:activate": (target: { hwnd?: number; pid?: number }) => activateWindow(Number(target?.hwnd) || 0, Number(target?.pid) || 0),
+  "strip:menu": (req: { windows: { hwnd: number; pid: number }[]; x: number; y: number; pick?: boolean }) => stripMenu(req),
   "focus:state": () => focusState(),
   "focus:saveProject": (input) => {
     focus.saveProject(input ?? {});
@@ -983,6 +962,93 @@ async function iconFor(path: string | null, big = false): Promise<string | null>
   return icons.get(key) ?? null;
 }
 const windowLister = new WindowLister();
+let lastApps: OpenApp[] = []; // what the strip is showing; menus act only on these
+async function activateWindow(hwnd: number, pid: number): Promise<void> {
+  if (process.env.LIFEHUB_FAKE_APPS) {
+    if (pid === 4242) throw new Error("That program's window is no longer open.");
+    activatedInTest.push(hwnd || pid);
+    return;
+  }
+  if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
+  if (!hwnd) return activateApp(pid);
+  let answer = "denied";
+  try {
+    if (windowLister.usable) answer = await windowLister.activate(hwnd);
+  } catch {}
+  if (answer === "gone") throw new Error("That window is no longer open.");
+  if (answer !== "ok") {
+    // Windows only lets a freshly started program take the foreground, so try once more that way.
+    try {
+      await powershell(activateWindowScript(hwnd));
+    } catch {
+      throw new Error("That window is no longer open.");
+    }
+  }
+}
+const windowOpsInTest: string[] = [];
+(globalThis as any).lifehubWindowOps = windowOpsInTest;
+async function windowDo(action: WindowAction, hwnd: number): Promise<void> {
+  if (process.env.LIFEHUB_FAKE_APPS) return void windowOpsInTest.push(`${action} ${hwnd}`);
+  if (process.platform !== "win32" || !hwnd) return;
+  await windowLister.windowDo(action, hwnd);
+}
+/**
+ * The strip's menus, as native Windows menus. Native menus are drawn above every window, so they
+ * stay reachable while Life Hub itself sits behind another program (backdrop mode).
+ * `pick`: just the list of a program's windows (left-click on an icon that has several).
+ * Otherwise the right-click menu: switch, new window, minimize/maximize, close.
+ */
+async function stripMenu(req: { windows: { hwnd: number; pid: number }[]; x: number; y: number; pick?: boolean }): Promise<void> {
+  const wanted = (Array.isArray(req?.windows) ? req.windows : []).map((w) => `${Number(w?.hwnd) || 0}:${Number(w?.pid) || 0}`);
+  const wins = lastApps.filter((a) => wanted.includes(`${a.hwnd}:${a.pid}`));
+  if (!wins.length || !mainWindow) return;
+  const problem = (e: unknown) => mainWindow?.webContents.send("strip:problem", (e as Error).message);
+  const go = (fn: () => Promise<void>) => () => void fn().catch(problem).finally(() => setTimeout(() => mainWindow?.webContents.send("strip:refresh"), 500));
+  const short = (t: string) => (t.length > 60 ? t.slice(0, 57) + "…" : t);
+  const stateOf = async (hwnd: number) => (process.env.LIFEHUB_FAKE_APPS || !hwnd ? "normal" : await windowLister.windowState(hwnd).catch(() => "normal"));
+  const actions = async (w: OpenApp): Promise<Electron.MenuItemConstructorOptions[]> => {
+    const state = await stateOf(w.hwnd);
+    return [
+      { label: "Switch to", click: go(() => activateWindow(w.hwnd, w.pid)) },
+      ...(w.hwnd
+        ? ([
+            state === "minimized" ? { label: "Restore", click: go(() => windowDo("restore", w.hwnd)) } : { label: "Minimize", click: go(() => windowDo("minimize", w.hwnd)) },
+            state === "maximized" ? { label: "Restore size", click: go(() => windowDo("restore", w.hwnd)) } : { label: "Maximize", click: go(() => windowDo("maximize", w.hwnd)) },
+            { type: "separator" },
+            { label: "Close window", click: go(() => windowDo("close", w.hwnd)) },
+          ] as Electron.MenuItemConstructorOptions[])
+        : []),
+    ];
+  };
+  let template: Electron.MenuItemConstructorOptions[];
+  if (req.pick) template = wins.map((w) => ({ label: short(w.title), click: go(() => activateWindow(w.hwnd, w.pid)) }));
+  else {
+    const first = wins[0];
+    template = [{ label: short(wins.length === 1 ? first.title : `${first.name} (${wins.length} windows)`), enabled: false }, { type: "separator" }];
+    if (wins.length === 1) template.push(...(await actions(first)));
+    else {
+      for (const w of wins) template.push({ label: short(w.title), submenu: await actions(w) });
+    }
+    if (first.path) {
+      const path = first.path;
+      template.push({ type: "separator" }, { label: `Open a new ${first.name} window`, click: go(async () => {
+        if (process.env.LIFEHUB_FAKE_APPS) return void windowOpsInTest.push(`new ${path}`);
+        const failed = await shell.openPath(path);
+        if (failed) throw new Error(`${first.name} could not be started: ${failed}`);
+      }) });
+    }
+    if (wins.length > 1 && wins.every((w) => w.hwnd)) template.push({ label: `Close all ${wins.length} windows`, click: go(async () => { for (const w of wins) await windowDo("close", w.hwnd); }) });
+  }
+  if (process.env.LIFEHUB_FAKE_APPS) {
+    // The automated test cannot click a native menu: it reads the menu and "clicks" by label.
+    const flat = (items: Electron.MenuItemConstructorOptions[], prefix = ""): [string, Electron.MenuItemConstructorOptions][] => items.flatMap((i) => (i.submenu ? flat(i.submenu as Electron.MenuItemConstructorOptions[], prefix + i.label + " > ") : i.label ? [[prefix + i.label, i] as [string, Electron.MenuItemConstructorOptions]] : []));
+    const items = flat(template);
+    (globalThis as any).lifehubMenu = { labels: items.map(([l, i]) => (i.enabled === false ? `(${l})` : l)), click: (label: string) => (items.find(([l]) => l === label)?.[1].click as any)?.() };
+    return;
+  }
+  stayBehind(); // opening the menu must not pull Life Hub in front of the program being used
+  Menu.buildFromTemplate(template).popup({ window: mainWindow, x: Math.round(Number(req.x) || 0), y: Math.round(Number(req.y) || 0) });
+}
 
 // ---- the Apps tab: installed programs ---------------------------------------------
 const shelf = new ProgramShelf(db);
@@ -1210,6 +1276,13 @@ async function backdropSelfTest(resultFile: string) {
     await wait(600);
     out.heldBehind = behind();
     out.refusals = testPin.refusals();
+    // A native menu opened from the held window must not pull that window forward.
+    const testMenu = Menu.buildFromTemplate([{ label: "Switch to" }, { label: "Close window" }]);
+    testMenu.popup({ window: a, x: 20, y: 20 });
+    await wait(700);
+    out.behindWithMenuOpen = behind();
+    testMenu.closePopup(a);
+    await wait(300);
     testPin.lift();
     await wait(300);
     out.liftedInFront = !behind();
@@ -1220,7 +1293,7 @@ async function backdropSelfTest(resultFile: string) {
     a.moveTop();
     await wait(600);
     out.freeAfterRelease = !behind();
-    out.ok = out.heldBehind === true && out.liftedInFront === true && out.sunkBehind === true && out.freeAfterRelease === true;
+    out.ok = out.heldBehind === true && out.behindWithMenuOpen === true && out.liftedInFront === true && out.sunkBehind === true && out.freeAfterRelease === true;
   } catch (e) {
     out.ok = false;
     out.error = String((e as Error).stack ?? e);

@@ -99,6 +99,8 @@ namespace LifeHub {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
@@ -192,6 +194,24 @@ namespace LifeHub {
       return IsWindowVisible(t) ? "shown" : "hidden";
     }
 
+    // Right-click menu on the strip: close (asks the program politely, so it can offer to save), minimize, maximize, restore.
+    public static string Window(string action, long handle) {
+      IntPtr h = new IntPtr(handle);
+      if (!IsWindow(h)) return "gone";
+      if (action == "close") PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+      else if (action == "minimize") ShowWindowAsync(h, 6);
+      else if (action == "maximize") ShowWindowAsync(h, 3);
+      else if (action == "restore") ShowWindowAsync(h, 9);
+      else return "unknown";
+      return "ok";
+    }
+
+    public static string State(long handle) {
+      IntPtr h = new IntPtr(handle);
+      if (!IsWindow(h)) return "gone";
+      return IsIconic(h) ? "minimized" : IsZoomed(h) ? "maximized" : "normal";
+    }
+
     public static string Activate(long handle) {
       IntPtr h = new IntPtr(handle);
       if (!IsWindow(h)) return "gone";
@@ -215,6 +235,8 @@ export const HELPER_SCRIPT = [
   "  try {",
   "    if ($line -eq 'taskbar hide') { [Console]::Out.WriteLine([LifeHub.Wins]::Taskbar($false)) }",
   "    elseif ($line -eq 'taskbar show') { [Console]::Out.WriteLine([LifeHub.Wins]::Taskbar($true)) }",
+  "    elseif ($line -match '^window (close|minimize|maximize|restore) (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::Window($Matches[1], [long]$Matches[2])) }",
+  "    elseif ($line -match '^state (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::State([long]$Matches[1])) }",
   "    elseif ($line -eq 'keep') { [Console]::Out.WriteLine([LifeHub.Wins]::Keep()) }",
   "    elseif ($line -match '^bottom (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::Bottom([long]$Matches[1])) }",
   "    elseif ($line -eq 'list') { [Console]::Out.Write([LifeHub.Wins]::List()) }",
@@ -244,6 +266,9 @@ export function parseHelperList(lines: string[], ownPids: number[] = []): OpenAp
   }
   return apps.sort((a, b) => a.name.localeCompare(b.name) || a.title.localeCompare(b.title));
 }
+
+export const WINDOW_ACTIONS = ["close", "minimize", "maximize", "restore"] as const;
+export type WindowAction = (typeof WINDOW_ACTIONS)[number];
 
 export interface HelperProcess {
   write(line: string): void;
@@ -347,6 +372,18 @@ export class WindowLister {
   async activate(hwnd: number): Promise<string> {
     if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error("Unknown window.");
     return (await this.ask(`activate ${hwnd}`))[0] ?? "gone";
+  }
+
+  /** Closes, minimizes, maximizes or restores a window. Answers "ok" or "gone". */
+  async windowDo(action: WindowAction, hwnd: number): Promise<string> {
+    if (!Number.isSafeInteger(hwnd) || hwnd <= 0 || !WINDOW_ACTIONS.includes(action)) throw new Error("Unknown window.");
+    return (await this.ask(`window ${action} ${hwnd}`))[0] ?? "gone";
+  }
+
+  /** "minimized", "maximized", "normal" or "gone". */
+  async windowState(hwnd: number): Promise<string> {
+    if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error("Unknown window.");
+    return (await this.ask(`state ${hwnd}`))[0] ?? "gone";
   }
 
   /** Hides or shows Windows' own taskbar on the main screen. Answers "hidden", "shown" or "none". */
