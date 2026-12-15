@@ -1038,6 +1038,7 @@ const backdropLog: string[] = []; // what the automated test "did to Windows"
 (globalThis as any).lifehubBackdrop = backdropLog;
 const BACKDROP_OFF_KEYS = "Control+Alt+Shift+B";
 const BACKDROP_TRIAL_MS = Number(process.env.LIFEHUB_BACKDROP_TRIAL_MS) || 20_000;
+const HOLD_BEHIND = false;
 let backdropOn = false;
 let backdropTrialEnds: number | null = null;
 let backdropTrialTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1083,7 +1084,10 @@ async function syncBackdrop(): Promise<void> {
   const win = mainWindow;
   const want = backdropOn && !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   try {
-    if (want && !pin) pin = makePin(win!); // first, and it throws if this PC cannot do it, before anything is hidden
+    // Life Hub is not held behind other windows (tried in v0.1.33: it then could never come forward).
+    // Clicking it brings it to the front like any window; the point of the mode is that Windows'
+    // taskbar stays out of the way, so Life Hub is what you see behind and beneath everything else.
+    if (want && !pin && HOLD_BEHIND) pin = makePin(win!);
     if (!want && pin) {
       pin.release();
       pin = null;

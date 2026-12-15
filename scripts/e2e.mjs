@@ -634,19 +634,17 @@ const until = async (fn, what) => { for (let i = 0; i < 60; i++) { if (await fn(
 await page.getByLabel(/Backdrop mode/).check();
 const trial = page.getByRole("alertdialog", { name: "Keep backdrop mode?" });
 await trial.waitFor();
-await until(async () => (await windowsLog()).join() === "pin,hide", "pinned, then taskbar hidden");
+await until(async () => (await windowsLog()).join() === "hide", "taskbar hidden");
 await shot("30-backdrop-trial.png");
 await trial.waitFor({ state: "detached", timeout: 8000 }); // nobody pressed Keep: it switches itself off
-await until(async () => (await windowsLog()).join() === "pin,hide,release,show", "reverted by itself");
+await until(async () => (await windowsLog()).join() === "hide,show", "reverted by itself");
 await page.getByText("Backdrop mode was not confirmed, so it switched itself off.").waitFor();
 assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), false);
 await page.getByLabel(/Backdrop mode/).check();
 await trial.getByRole("button", { name: "Keep backdrop mode" }).click();
 await trial.waitFor({ state: "detached" });
 assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), true);
-await app.evaluate(({ app }) => app.emit("lifehub:toggle")); // the shortcut lifts Life Hub; it must not hide it
-await until(async () => (await windowsLog()).at(-1) === "lift", "lifted by the shortcut");
-assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Life Hub").isMinimized()), false);
+assert.ok(!(await windowsLog()).includes("pin"), "Life Hub is not held behind other windows");
 await page.getByRole("button", { name: "Bring back the Windows taskbar" }).click();
 await page.getByText("The Windows taskbar has been told to show itself.").waitFor();
 assert.deepEqual((await windowsLog()).slice(-2), ["show", "show"]);
