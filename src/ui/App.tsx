@@ -2,15 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { api, PROJECT, type Item, type Settings } from "./api.ts";
 import { Chat } from "./Chat.tsx";
 import { FocusView } from "./Focus.tsx";
+import { StaffView, useStaffState } from "./Staff.tsx";
 import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
 import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
-const TABS = ["home", "memory", "files", "calendar", "apps", "focus"] as const;
+const TABS = ["home", "memory", "files", "calendar", "apps", "focus", "staff"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps", focus: "Focus" };
+const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: "Files", calendar: "Calendar", apps: "Apps", focus: "Focus", staff: "Staff" };
 
 /** What the Memory tab is showing. */
 type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "tidy" };
@@ -31,6 +32,11 @@ export function App() {
   const [newProject, setNewProject] = useState<string | null>(null);
   const [fileContext, setFileContext] = useState<{ folder: string | null; selected: string | null }>({ folder: null, selected: null });
   const onFileContext = useCallback((folder: string | null, selected: string | null) => setFileContext({ folder, selected }), []);
+  const [staffState] = useStaffState();
+  const [editorFile, setEditorFile] = useState<string | null>(null);
+  const [openReport, setOpenReport] = useState<number | null>(null);
+  const reportOpened = useCallback(() => setOpenReport(null), []);
+  useEffect(() => window.lifehub.on("staff:open", (id: number) => { setTab("staff"); setOpenReport(id); }), []);
   const [version, setVersion] = useState(0); // bumped whenever stored data changes
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -130,6 +136,7 @@ export function App() {
           {TABS.map((t) => (
             <button key={t} className={"tab" + (tab === t ? " active" : "")} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
               {TAB_LABEL[t]}
+              {t === "staff" && (staffState?.unread ?? 0) > 0 && <span className="dot" aria-label={`${staffState!.unread} unread staff reports`} />}
               {t === "memory" && pendingTidy > 0 && <span className="dot" aria-label={`${pendingTidy} tidy-up suggestions waiting`} />}
             </button>
           ))}
@@ -187,9 +194,10 @@ export function App() {
           {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}
-          {tab === "files" && <FilesView onContext={onFileContext} version={version} />}
+          {tab === "files" && <FilesView onContext={onFileContext} version={version} onAskEditor={(path) => { setEditorFile(path); setTab("staff"); }} />}
           {tab === "calendar" && <CalendarView version={version} onChanged={refresh} onOpenSettings={() => setShowSettingsAt("calendar")} />}
           {tab === "focus" && <FocusView />}
+          {tab === "staff" && <StaffView editorFile={editorFile} setEditorFile={setEditorFile} openReport={openReport} onOpened={reportOpened} />}
           {tab === "apps" && <SoonView title="Apps" lines={["A launcher for your programs and a strip of what is open, so you rarely need the Start menu or taskbar."]} />}
         </main>
 

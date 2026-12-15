@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { api, type Action, type ChatMessage, type FilePlan, type UiContext } from "./api.ts";
 import { friendly } from "./util.ts";
 import { addWords, MicButton } from "./Dictation.tsx";
+import { ReportCard } from "./Staff.tsx";
 import { Rich } from "./Rich.tsx";
 
 interface Props {
@@ -98,7 +99,8 @@ export function Chat(props: Props) {
               </div>
             )}
             {m.actions.filter((a) => a.planId).map((a) => <PlanCard key={a.planId} id={a.planId!} version={props.version} onChanged={props.onDataChanged} />)}
-            {m.actions.filter((a) => !a.planId).map((a, i) => (
+            {m.actions.filter((a) => a.reportId).map((a) => <ReportCard key={a.reportId} id={a.reportId!} title={a.summary} />)}
+            {m.actions.filter((a) => !a.planId && !a.reportId).map((a, i) => (
               <div key={i} className={"action" + (a.undone ? " undone" : "")}>
                 {a.itemId && !a.undone ? <button className="link" onClick={() => props.onOpenItem(a.itemId!)}>{a.summary}</button> : <span>{a.summary}</span>}
                 {a.changeId && (a.undone ? <span className="undone-tag">Undone</span> : <button className="undo" onClick={() => undo(a)}>Undo</button>)}

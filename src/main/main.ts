@@ -9,7 +9,7 @@ import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
 import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
@@ -23,6 +23,7 @@ import { readableKind, readFileText } from "../core/reader.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../core/files.ts";
 import { existsSync } from "node:fs";
 import { parse as parsePath } from "node:path";
+import { Staff, STAFF, type StaffId, type StaffRequest } from "../core/staff.ts";
 import { FilePlans, looksSecret } from "../core/fileops.ts";
 import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
 
@@ -163,6 +164,9 @@ const assistant = new Assistant(db, memory, changes, getModel, { plans, places: 
   },
   start: (projectId, minutes) => startFocus({ projectId, minutes }),
   stop: () => endFocus(false),
+}, {
+  members: () => STAFF,
+  run: (id, req) => runStaff(id as StaffId, req),
 });
 
 // Notifications for what is on Google Calendar: reminders at their moment, other timed events ten minutes ahead.
@@ -295,6 +299,43 @@ function endFocus(completed: boolean) {
     setTimeout(done, FOCUS_MINUTE_MS < 60_000 ? 1200 : 7200);
   }
   return focusState();
+}
+
+// ---- staff ----------------------------------------------------------------------
+
+const staff = new Staff(db, { memory, getModel, focus, tasks, calendar, files: { plans, places: () => places().filter((p) => p.kind !== "pinned") } });
+const staffState = () => ({ members: STAFF, reports: staff.reports().map(({ content: _c, ...r }) => r), working: staff.working(), unread: staff.unread(), schedule: staff.schedule(), nextReview: staff.nextReview()?.toISOString() ?? null });
+const staffChanged = () => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send("staff:changed");
+};
+async function runStaff(id: StaffId, req: StaffRequest) {
+  const job = staff.run(id, req);
+  staffChanged(); // show "working" straight away
+  try {
+    return await job;
+  } finally {
+    staffChanged();
+  }
+}
+/** Writes the weekly review when its time has come, and says so with a notification. */
+async function weeklyReviewIfDue(): Promise<void> {
+  try {
+    const job = staff.runScheduled();
+    staffChanged();
+    const report = await job;
+    if (report && Notification.isSupported()) {
+      const n = new Notification({ title: "Your weekly review is ready", body: "The Advisor has looked over your week. Open the Staff tab to read it.", icon: trayIcon(64) });
+      n.on("click", () => {
+        showMain();
+        mainWindow?.webContents.send("staff:open", report.id);
+      });
+      n.show();
+    }
+  } catch (e) {
+    console.error("weekly review failed:", e);
+  } finally {
+    staffChanged();
+  }
 }
 
 function showReminders() {
@@ -544,6 +585,31 @@ const handlers: Record<string, Handler> = {
   },
   "focus:start": (input) => startFocus(input ?? {}),
   "focus:stop": () => endFocus(false),
+  "staff:state": () => staffState(),
+  "staff:run": async (id: StaffId, req?: StaffRequest) => (await runStaff(id, req ?? {})).id,
+  "staff:report": (id: number) => {
+    const report = staff.getReport(Number(id));
+    if (report && !report.read) {
+      staff.markRead(report.id);
+      staffChanged();
+    }
+    return report;
+  },
+  "staff:removeReport": (id: number) => {
+    staff.removeReport(Number(id));
+    return staffState();
+  },
+  "staff:setSchedule": (patch) => {
+    staff.setSchedule(patch ?? {});
+    return staffState();
+  },
+  "staff:chooseFile": async () => {
+    const start = places().find((p) => p.name === "Documents")?.path ?? places()[0]?.path;
+    const res = await dialog.showOpenDialog(mainWindow!, { title: "Choose something for the Editor to read", defaultPath: start, properties: ["openFile"], filters: [{ name: "Writing", extensions: ["docx", "rtf", "txt", "md", "pdf", "scrivx", "fountain"] }, { name: "All files", extensions: ["*"] }] });
+    const picked = res.canceled ? null : res.filePaths[0];
+    // Picking the .scrivx file inside a Scrivener project means the project.
+    return picked && /\.scrivx$/i.test(picked) && /\.scriv$/i.test(dirname(picked)) ? dirname(picked) : picked;
+  },
   "tasks:list": (includeDone?: boolean) => tasks.list({ includeDone: !!includeDone }),
   "tasks:add": async (input) => {
     // A dated item goes on Google Calendar when it is connected; undated ones stay on the to-do list.
@@ -783,6 +849,8 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(() => void refreshUpcoming(), 5 * 60_000);
     setTimeout(showReminders, 5_000);
     setInterval(showReminders, 20_000);
+    setTimeout(() => void weeklyReviewIfDue(), 90_000);
+    setInterval(() => void weeklyReviewIfDue(), 10 * 60_000);
     setInterval(() => {
       void tidyIfDue();
       backupIfDue();

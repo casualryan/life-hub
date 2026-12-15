@@ -79,7 +79,7 @@ export function Capture() {
         {reply && (
           <>
             <Rich className="capture-reply" text={reply.content} />
-            {reply.actions.filter((a) => !a.planId && a.type !== "listed").map((a, i) => <div key={i} className="action">{a.summary}</div>)}
+            {reply.actions.filter((a) => !a.planId && a.type !== "listed" && a.type !== "read").map((a, i) => <div key={i} className="action">{a.summary}</div>)}
             {reply.actions.some((a) => a.planId) && <div className="action">A file plan is waiting for your approval in Life Hub.</div>}
             {reply.options.length > 0 && (
               <div className="options">{reply.options.map((o) => <button key={o} className="option" onClick={() => send(o)}>{o}</button>)}</div>

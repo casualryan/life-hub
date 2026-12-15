@@ -396,3 +396,49 @@ body.focus-body { background: #05070f; overflow: hidden; }
 .focus-window.pill { -webkit-app-region: drag; }
 .focus-window.pill .focus-corner { position: static; height: 100%; box-sizing: border-box; justify-content: space-between; border-radius: 0; padding: 8px 14px; }
 .focus-window.pill .focus-abort { -webkit-app-region: no-drag; }
+
+/* ---- staff ---- */
+.page.staff { display: grid; grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); gap: 26px; align-items: start; overflow-anchor: none; }
+.staff-side h1 { margin: 0 0 6px; font-family: var(--display); font-size: 28px; }
+.staff-card { display: grid; gap: 12px; padding: 18px; margin-bottom: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+.staff-card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--dim); }
+.staff-card .hint, .staff-card .error { margin: 0; }
+.staff-card .primary { justify-self: start; }
+.staff-card textarea { font-size: 14.5px; color: var(--text); }
+.staff-head { display: flex; align-items: center; gap: 12px; }
+.staff-badge { flex: none; display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-family: var(--display); font-weight: 700; font-size: 17px; }
+.staff-badge.small { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
+.staff-name { font-family: var(--display); font-weight: 650; font-size: 17px; }
+.staff-role { font-size: 12.5px; color: var(--dim); }
+.staff-schedule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.staff-schedule .switch { display: inline-flex; align-items: center; gap: 8px; }
+.staff-schedule input[type="checkbox"] { width: 16px; height: 16px; padding: 0; accent-color: var(--accent); }
+.staff-schedule select { font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.staff-schedule select:disabled { opacity: 0.5; }
+.staff-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.staff-file .hint { margin: 0; }
+.staff-picked { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.staff-reports .section-title { margin-top: 6px; }
+.staff-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; margin-top: 8px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.staff-row:hover { border-color: var(--accent); }
+.staff-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.staff-row.unread .staff-row-title { font-weight: 650; }
+.staff-row .dot { display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.staff-row .date { flex: none; }
+.staff-report { scroll-margin-top: 12px; padding: 20px 24px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; max-width: 760px; }
+.staff-report h2 { margin: 16px 0 4px; font-family: var(--display); font-size: 22px; }
+.staff-report .rich { margin-top: 14px; font-size: 15px; line-height: 1.6; }
+.staff-report .rich h2 { font-size: 1.08em; margin-top: 1.3em; }
+.staff-asked { margin-top: 10px; padding: 9px 12px; background: var(--well); border-radius: 10px; font-size: 13.5px; color: var(--dim); }
+.report-card { margin-top: 8px; background: var(--well); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.report-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; text-align: left; }
+.report-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13.5px; }
+.report-card .rich { padding: 2px 14px 12px; font-size: 13.5px; line-height: 1.55; }
+.report-card .note { padding: 0 14px 12px; margin: 0; }
+@media (max-width: 1700px) {
+  .page.staff { grid-template-columns: minmax(0, 1fr); }
+  .page.staff.reading .staff-reports { order: -1; }
+}
+.staff-reports .section-title { font-family: var(--display); font-size: 18px; font-weight: 650; }
+.staff-report .ghost.danger:hover { color: var(--danger); }
+.staff-report h2 { text-transform: none; letter-spacing: -0.01em; color: var(--text); font-weight: 650; }

@@ -21,9 +21,11 @@ interface Props {
   onContext: (folder: string | null, selectedFile: string | null) => void;
   /** Bumped when files may have changed (a plan was approved or undone). */
   version: number;
+  /** Hand a file to the Editor on the Staff tab. */
+  onAskEditor: (path: string) => void;
 }
 
-export function FilesView({ onContext, version }: Props) {
+export function FilesView({ onContext, version, onAskEditor }: Props) {
   const [places, setPlaces] = useState<Place[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [listing, setListing] = useState<Awaited<ReturnType<typeof api.listFolder>> | null>(null);
@@ -158,6 +160,7 @@ export function FilesView({ onContext, version }: Props) {
               <div className="row wrap">
                 <button className="primary" onClick={() => open(selected)}>{selected.isDir ? "Open folder" : "Open"}</button>
                 <button className="ghost outlined" onClick={() => api.revealFile(selected.path)}>Show in Windows Explorer</button>
+                {preview?.kind === "text" && /\.(docx|rtf|txt|md|pdf|scriv|fountain)$/i.test(selected.name) && <button className="ghost outlined" title="Get feedback on this from the Editor" onClick={() => onAskEditor(selected.path)}>Ask the Editor</button>}
               </div>
               {preview?.kind === "image" && <img className="preview-img" src={preview.dataUrl} alt={`Preview of ${selected.name}`} />}
               {preview?.kind === "text" && <pre className="preview-text">{preview.text}{preview.truncated ? "\n\n… (the rest is not shown)" : ""}</pre>}

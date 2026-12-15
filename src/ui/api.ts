@@ -11,6 +11,9 @@ export interface CalStatus { connected: boolean; mode: "service" | "signin" | nu
 import type { FocusProject, FocusSession } from "../core/focus.ts";
 export type { FocusProject, FocusSession };
 export interface FocusState { running: { project: string; endsAt: number; minutes: number; opened: string | null } | null; projects: FocusProject[]; recent: FocusSession[]; weekMinutes: number }
+import type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest } from "../core/staff.ts";
+export type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest };
+export interface StaffState { members: StaffMember[]; reports: Omit<StaffReport, "content">[]; working: StaffId[]; unread: number; schedule: AdvisorSchedule; nextReview: string | null }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -18,7 +21,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -77,6 +80,12 @@ export const api = {
   focusChooseApp: () => call<string | null>("focus:chooseApp"),
   focusStart: (projectId: number, minutes: number) => call<FocusState>("focus:start", { projectId, minutes }),
   focusStop: () => call<FocusState>("focus:stop"),
+  staff: () => call<StaffState>("staff:state"),
+  staffRun: (id: StaffId, req: StaffRequest = {}) => call<number>("staff:run", id, req),
+  staffReport: (id: number) => call<StaffReport | null>("staff:report", id),
+  staffRemoveReport: (id: number) => call<StaffState>("staff:removeReport", id),
+  staffSetSchedule: (patch: Partial<AdvisorSchedule>) => call<StaffState>("staff:setSchedule", patch),
+  staffChooseFile: () => call<string | null>("staff:chooseFile"),
   tasks: (includeDone = false) => call<Task[]>("tasks:list", includeDone),
   taskAdd: (input: TaskInput) => call<Task | null>("tasks:add", input),
   taskUpdate: (id: number, patch: TaskInput) => call<Task>("tasks:update", id, patch),

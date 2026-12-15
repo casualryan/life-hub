@@ -37,6 +37,8 @@ export function fakeChat(body) {
       const target = data.path + sep + "Taxes";
       return reply("", call("propose_file_plan", { summary: "Put the PDF files into a Taxes folder", operations: [{ action: "create_folder", path: target }, ...pdfs.map((p) => ({ action: "move", path: p.path, destination: target }))] }));
     }
+    if ((body.instructions ?? "").startsWith("You are the Editor") && typeof data.text === "string") return reply(`## In short\n\nA short scene, ${data.text.split(/\s+/).length} words long.\n\n## What to look at\n\n- The line "${data.text.slice(0, 24)}" could open with more punch.`);
+    if (data.done && data.report_id) return reply(`The report is in: ${data.title}.`);
     if (data.kind === "scrivener" && !data.title) return reply("", call("read_file", { path: data.path, part: "manuscript" }));
     if (data.kind === "scrivener") return reply(`From your ${data.title.toLowerCase()}: ${data.text.replace(/\s+/g, " ").slice(0, 160)}`);
     if (data.started) return reply(`Started ${data.minutes} minutes of focus on ${data.project}. Go get it.`);
@@ -56,6 +58,14 @@ export function fakeChat(body) {
   }
   const text = last.content ?? "";
   const instructions = body.instructions ?? "";
+  if (instructions.startsWith("You are the Advisor")) {
+    const week = JSON.parse(text.slice(text.indexOf("The week:") + 9));
+    return reply(`## This week\n\n- You saved ${week.memories.new_this_week.length} new memories.\n- Focus time: ${week.focus.total_minutes} minutes.\n\n## For next week\n\n- Book one 45 minute focus session on the Fox novel.`);
+  }
+  if (instructions.startsWith("You are the Editor")) {
+    const path = /The piece to review is the file (.+?)(?: \(part ".*?"\))?\.\n/.exec(text + "\n")?.[1];
+    return path ? reply("", call("read_file", { path })) : reply("## In short\n\nI could not tell which piece you meant.");
+  }
   if (instructions.includes("daily briefing")) return reply("Good morning. You have been busy with story ideas; maybe give the Mars one another look.");
   if (instructions.includes("tidy-up routine")) {
     const ideas = JSON.parse(text.slice(text.indexOf("Memories:") + 9)).filter((m) => m.category.includes("idea")).map((m) => m.id).sort((a, b) => a - b);
@@ -105,6 +115,7 @@ export function fakeChat(body) {
   const browsing = /browsing the folder (.+?)(?: and have selected .+?)?\. "This folder"/.exec(instructions)?.[1];
   const home = /The user's folders: .*?Home = (.+?)(?:;|\.\n|\.$)/m.exec(instructions)?.[1];
   if (/scrivener project/i.test(text) && home) return reply("", call("read_file", { path: home + (home.includes("\\") ? "\\" : "/") + ["Stories", "Rock Hero.scriv"].join(home.includes("\\") ? "\\" : "/") }));
+  if (/how was my week/i.test(text)) return reply("", call("ask_staff", { staff: "advisor", request: "Review my week" }));
   const focusAsk = /focus (?:session )?on (?:the |my )?(.+?)(?: for (\d+) minutes?)?$/i.exec(text.trim());
   if (focusAsk) return reply("", call("start_focus", { project: focusAsk[1], ...(focusAsk[2] ? { minutes: Number(focusAsk[2]) } : {}) }));
   if (/\bpdfs?\b/i.test(text) && browsing) return reply("", call("list_folder", { path: browsing }));

@@ -152,6 +152,30 @@ export const FOCUS_TOOLS: ToolSpec[] = [
   { name: "stop_focus", description: "End the running focus session early, when the user asks to stop or abort it.", parameters: { type: "object", properties: {} } },
 ];
 
+/** The staff Petunia can call on. Absent where there are none. */
+export interface StaffDesk {
+  members: () => { id: string; name: string; role: string }[];
+  run: (id: string, req: { request?: string; path?: string; part?: string; itemId?: number }) => Promise<{ id: number; title: string; content: string }>;
+}
+
+export const STAFF_TOOLS: ToolSpec[] = [
+  {
+    name: "ask_staff",
+    description: "Hand a job to a specialist on your staff. They do the work, and their full report is shown to the user under your reply (and kept on the Staff tab). This can take a minute. Use the Advisor for a review of the user's week or advice on where their time and projects stand; use the Editor for feedback on a piece of their writing (a file, a Scrivener project or part of one, or a memory).",
+    parameters: {
+      type: "object",
+      properties: {
+        staff: { type: "string", enum: ["advisor", "editor"] },
+        request: { type: "string", description: "What the user wants, in a full sentence that makes sense on its own, e.g. 'Is the pacing of chapter 3 too slow?'" },
+        path: { type: "string", description: "Editor: full path of the file or .scriv project to read, when known (from find_files, list_folder, or the file the user has selected)." },
+        part: { type: "string", description: "Editor: for a Scrivener project, the part id or document title to review." },
+        memory_id: { type: "integer", description: "Editor: id of the memory to review, when the piece is a memory rather than a file." },
+      },
+      required: ["staff", "request"],
+    },
+  },
+];
+
 export const FILE_TOOLS: ToolSpec[] = [
   {
     name: "read_file",
@@ -223,7 +247,7 @@ export const FILE_TOOLS: ToolSpec[] = [
   },
 ];
 
-function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[], files?: FileAccess, planner?: Planner, focus?: FocusControl): string {
+function systemPrompt(memory: Memory, ui: UiContext | undefined, related: SearchHit[], files?: FileAccess, planner?: Planner, focus?: FocusControl, staff?: StaffDesk): string {
   const projects = memory.listItems({ category: PROJECT_CATEGORY, limit: 50 });
   const cats = memory.categories().map((c) => `${c.category} (${c.count})`).join(", ") || "none yet";
   const d = new Date();
@@ -278,6 +302,15 @@ function systemPrompt(memory: Memory, ui: UiContext | undefined, related: Search
       run ? `- A focus session on "${run.project}" is running now.` : "- No focus session is running.",
     );
   }
+  if (staff) {
+    lines.push(
+      "",
+      "Staff:",
+      `- You are the front desk. Specialists on your staff: ${staff.members().map((m) => `${m.name} (${m.role})`).join("; ")}. Hand them a job with ask_staff when the user asks for one of them by name, asks for a review of their week, or asks for feedback, critique or an edit pass on their writing. Quick factual questions about a file you answer yourself by reading it.`,
+      "- For the Editor, pass the file's path when you know it (find it first if the user named a story or chapter), or memory_id when the piece is a memory. If you cannot tell which piece they mean, ask.",
+      "- The specialist's full report appears under your reply. Do not repeat or rewrite it: say in one or two sentences that it is in and what its main point is.",
+    );
+  }
   if (related.length) {
     lines.push("", "Memories that may relate to the user's new message (found automatically; some may be irrelevant):", JSON.stringify(hitsForModel(memory, related)));
   } else {
@@ -312,7 +345,7 @@ function hitsForModel(memory: Memory, hits: SearchHit[]) {
 }
 
 export class Assistant {
-  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess, private planner?: Planner, private focus?: FocusControl) {}
+  constructor(private db: Db, private memory: Memory, private changes: Changes, private getModel: () => ChatModel, private files?: FileAccess, private planner?: Planner, private focus?: FocusControl, private staff?: StaffDesk) {}
 
   /** Ids of the last message before each fresh conversation began. */
   private chatStarts(): number[] {
@@ -381,7 +414,7 @@ export class Assistant {
     const user = this.store("user", text);
 
     const messages: LlmMessage[] = [
-      { role: "system", content: systemPrompt(this.memory, ui, related, this.files, this.planner, this.focus) },
+      { role: "system", content: systemPrompt(this.memory, ui, related, this.files, this.planner, this.focus, this.staff) },
       ...prior.map((m): LlmMessage => ({ role: m.role, content: m.content })),
       { role: "user", content: text },
     ];
@@ -389,7 +422,7 @@ export class Assistant {
     const model = this.getModel();
 
     for (let step = 0; step < MAX_STEPS; step++) {
-      const out = await model.complete(messages, [...TOOLS, ...(this.files ? FILE_TOOLS : []), ...(this.planner ? PLANNER_TOOLS : []), ...(this.focus ? FOCUS_TOOLS : [])]);
+      const out = await model.complete(messages, [...TOOLS, ...(this.files ? FILE_TOOLS : []), ...(this.planner ? PLANNER_TOOLS : []), ...(this.focus ? FOCUS_TOOLS : []), ...(this.staff ? STAFF_TOOLS : [])]);
       if (!out.toolCalls.length) {
         const assistant = this.store("assistant", out.content.trim() || "Done.", actions);
         return { user, assistant };
@@ -427,6 +460,15 @@ export class Assistant {
   private async runTool(name: string, args: any, entryId: number, actions: Action[], ui?: UiContext): Promise<unknown> {
     if (this.planner && PLANNER_TOOL_NAMES.has(name)) return runPlannerTool(name, args, this.planner, this.changes, actions);
     switch (name) {
+      case "ask_staff": {
+        if (!this.staff) throw new Error("There is no staff here");
+        const member = this.staff.members().find((m) => m.id === args.staff);
+        if (!member) throw new Error(`There is no "${args.staff}" on the staff.`);
+        const path = args.path ? String(args.path) : member.id === "editor" && !args.memory_id && ui?.selectedFile && /\b(this|selected)\b/i.test(String(args.request ?? "")) ? ui.selectedFile : undefined;
+        const report = await this.staff.run(member.id, { request: args.request ? String(args.request) : undefined, path, part: args.part ? String(args.part) : undefined, itemId: args.memory_id ? Number(args.memory_id) : undefined });
+        actions.push({ type: "report", summary: `${member.name}: ${report.title}`, reportId: report.id });
+        return { done: true, report_id: report.id, title: report.title, report: report.content, note: "The full report is already shown to the user under your reply. Do not repeat it." };
+      }
       case "start_focus": {
         if (!this.focus) throw new Error("The focus timer is not available");
         const wanted = String(args.project ?? "").trim().toLowerCase();

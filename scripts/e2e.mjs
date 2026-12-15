@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 // connects it in Settings, saves a memory by chatting, then recalls it.
 // Run with: npm run build && xvfb-run -a node scripts/e2e.mjs [screenshot-dir]
 import { _electron as electron } from "playwright-core";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -372,6 +372,44 @@ await page.locator(".msg.assistant").filter({ hasText: "Started 2 minutes of foc
 await timerWin3.waitForEvent("close");
 await log.getByText("2 min · completed").nth(1).waitFor();
 
+// Staff: the Advisor reviews the week on request, and the report is kept.
+await tab("Staff");
+await page.getByText("Next review:").waitFor();
+await page.getByLabel("Day of the weekly review").selectOption("Friday");
+await page.getByText(/Next review: Fri/).waitFor();
+await page.getByRole("button", { name: "Review my week now" }).click();
+const reportView = page.getByRole("article", { name: "Report" });
+await reportView.getByRole("heading", { name: /Weekly review/ }).waitFor();
+await reportView.getByText(/Focus time: \d+ minutes/).waitFor();
+await reportView.getByText("Book one 45 minute focus session on the Fox novel.").waitFor();
+await shot("24-staff-report.png");
+await page.getByRole("button", { name: "← All reports" }).click();
+await page.getByRole("region", { name: "Reports" }).getByRole("button", { name: /Weekly review/ }).waitFor();
+// The Editor reads a file handed over from the Files tab.
+await tab("Files");
+await page.locator(".frow").filter({ hasText: "Stories" }).dblclick();
+await page.locator(".frow").filter({ hasText: "Fox novel" }).dblclick();
+await page.locator(".frow").filter({ hasText: "Chapter 7 draft.txt" }).click();
+await page.getByRole("button", { name: "Ask the Editor" }).click();
+await page.getByText("Chapter 7 draft.txt", { exact: false }).first().waitFor();
+await page.getByLabel("What should the Editor look at?").fill("Is the opening strong?");
+await page.getByRole("region", { name: "Editor" }).getByRole("button", { name: "Ask the Editor" }).click();
+await reportView.getByRole("heading", { name: "Editor's notes: Chapter 7 draft.txt" }).waitFor();
+await reportView.getByText("You asked: Is the opening strong?").waitFor();
+await reportView.getByText(/The line "Frank leveled up from 1/).waitFor();
+await page.getByRole("button", { name: "← All reports" }).click();
+await shot("25-staff.png");
+// Petunia is the front desk: asking her brings the Advisor's report into the chat.
+await box.fill("how was my week?");
+await box.press("Enter");
+await page.locator(".msg.assistant").filter({ hasText: "The report is in: Weekly review" }).waitFor();
+await page.locator(".report-card").last().getByText("Book one 45 minute focus session").waitFor();
+assert.equal(await page.getByRole("region", { name: "Reports" }).getByRole("button").count(), 3);
+await page.getByRole("region", { name: "Reports" }).getByRole("button").first().click();
+await page.getByRole("button", { name: "Delete report" }).click();
+await page.getByRole("region", { name: "Reports" }).getByRole("button").first().waitFor();
+assert.equal(await page.getByRole("region", { name: "Reports" }).getByRole("button").count(), 2);
+
 // Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
 await box.fill("Note:");
 await page.getByRole("button", { name: "Dictate" }).click();
@@ -424,6 +462,7 @@ await page.getByText("Here's what I have").waitFor();
 assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reopen once configured");
 
 // Backup and export from Settings.
+rmSync(backupDir, { recursive: true, force: true }); // the app may already have made today's automatic backup
 await tab("Memory");
 await page.getByRole("button", { name: "Settings" }).click();
 await page.getByText("No backups yet").waitFor();
