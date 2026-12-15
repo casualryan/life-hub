@@ -134,6 +134,8 @@ export interface Settings {
   startWithWindows: boolean;
   /** The strip of open programs shows icons only, grouped per program. */
   stripIcons: boolean;
+  /** Use Windows' true full-screen mode instead of a borderless window that covers the screen. */
+  classicFullscreen: boolean;
   readerAdblock: boolean;
   readerDark: boolean;
   /** Life Hub as the main screen's backdrop (Windows' taskbar hidden, Life Hub behind other windows). */

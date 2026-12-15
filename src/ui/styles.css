@@ -554,3 +554,7 @@ body.focus-body { background: #05070f; overflow: hidden; }
 .lightbox-close { position: fixed; top: 18px; right: 22px; width: 36px; height: 36px; border-radius: 50%; background: rgba(8, 12, 26, 0.8); border: 1px solid var(--line-strong); color: var(--text); font-size: 15px; }
 .reader-blocked { flex: none; font-size: 12.5px; color: var(--dim); white-space: nowrap; }
 .reader-blocked.warn { color: var(--danger); }
+
+/* the title bar moves the window when Life Hub is not filling the screen */
+.topbar { -webkit-app-region: drag; }
+.topbar button, .topbar a, .topbar input, .topbar select, .topbar [role="button"] { -webkit-app-region: no-drag; }

@@ -11,6 +11,7 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [dictationModel, setDictationModel] = useState(settings.dictationModel);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
   const [stripIcons, setStripIcons] = useState(settings.stripIcons);
+  const [classicFullscreen, setClassicFullscreen] = useState(settings.classicFullscreen);
   const [readerAdblock, setReaderAdblock] = useState(settings.readerAdblock);
   const [readerDark, setReaderDark] = useState(settings.readerDark);
   const [backdropNote, setBackdropNote] = useState<string | null>(null);
@@ -232,6 +233,10 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
             <label className="check">
               <input type="checkbox" checked={stripIcons} onChange={(e) => { setStripIcons(e.target.checked); void saveOverlay({ stripIcons: e.target.checked }); }} />
               Show open programs as icons only (one icon per program; click it to pick a window)
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={classicFullscreen} onChange={(e) => { setClassicFullscreen(e.target.checked); void saveOverlay({ classicFullscreen: e.target.checked }); }} />
+              Use classic full screen (turn this on if the Windows taskbar shows over Life Hub; it can flicker when Life Hub takes focus)
             </label>
             <div className="row wrap">
               <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdropNote("Done. The Windows taskbar has been told to show itself."); }} title="Use this if the Windows taskbar on your main screen has gone missing">Bring back the Windows taskbar</button>

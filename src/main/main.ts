@@ -100,6 +100,7 @@ function getSettings(): Settings {
     version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
     stripIcons: kvGet(db, "stripIcons") === "1",
+    classicFullscreen: classicFullscreen(),
     readerAdblock: kvGet(db, "readerAdblock") !== "0",
     readerDark: kvGet(db, "readerDark") === "1",
     backdrop: false,
@@ -669,6 +670,10 @@ const handlers: Record<string, Handler> = {
     if (typeof s.apiKey === "string" && s.apiKey.trim()) writeApiKey(s.apiKey.trim());
     if (typeof s.toggleHotkey === "string") kvSet(db, "toggleHotkey", s.toggleHotkey.trim());
     if (typeof s.captureHotkey === "string") kvSet(db, "captureHotkey", s.captureHotkey.trim());
+    if (typeof s.classicFullscreen === "boolean") {
+      kvSet(db, "classicFullscreen", s.classicFullscreen ? "1" : "0");
+      applyFillSetting();
+    }
     if (typeof s.stripIcons === "boolean") kvSet(db, "stripIcons", s.stripIcons ? "1" : "0");
     if (typeof s.readerAdblock === "boolean" || typeof s.readerDark === "boolean") {
       if (typeof s.readerAdblock === "boolean") kvSet(db, "readerAdblock", s.readerAdblock ? "1" : "0");
@@ -911,7 +916,7 @@ const handlers: Record<string, Handler> = {
     return getSettings();
   },
   "window:minimize": () => mainWindow?.minimize(),
-  "window:toggleFullscreen": () => mainWindow?.setFullScreen(!mainWindow.isFullScreen()),
+  "window:toggleFullscreen": () => toggleFill(),
   // With a tray icon the app keeps running so the shortcuts still work; "Quit" lives in the tray menu.
   "window:close": () => (tray ? mainWindow?.hide() : app.quit()),
 };
@@ -1138,9 +1143,54 @@ function createTray() {
 app.on("lifehub:toggle" as any, toggleMain);
 app.on("lifehub:capture" as any, showCapture);
 
+// ---- filling the screen -----------------------------------------------------------
+// Windows gives a true full-screen window special treatment each time it takes focus, which
+// showed up as a flicker. By default Life Hub is instead a borderless window one pixel taller
+// than the screen: it covers everything, the taskbar included, without that treatment.
+// "Classic full screen" in Settings goes back to the old way.
+const classicFullscreen = () => kvGet(db, "classicFullscreen") === "1";
+let covering = false;
+function cover(win: BrowserWindow, on: boolean) {
+  covering = on;
+  if (on) {
+    const b = screen.getDisplayMatching(win.getBounds()).bounds;
+    win.setResizable(false);
+    win.setMovable(false);
+    win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height + 1 });
+  } else {
+    const a = screen.getDisplayMatching(win.getBounds()).workArea;
+    const width = Math.min(1440, a.width - 80), height = Math.min(900, a.height - 80);
+    win.setResizable(true);
+    win.setMovable(true);
+    win.setBounds({ x: Math.round(a.x + (a.width - width) / 2), y: Math.round(a.y + (a.height - height) / 2), width, height });
+  }
+}
+/** F11 and the title bar's square button: fill the screen, or become a normal window. */
+function toggleFill() {
+  const win = mainWindow;
+  if (!win) return;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  else if (covering) cover(win, false);
+  else if (classicFullscreen()) win.setFullScreen(true);
+  else cover(win, true);
+}
+/** Applies a change of the "classic full screen" setting to the open window. */
+function applyFillSetting() {
+  const win = mainWindow;
+  if (!win || process.env.LIFEHUB_WINDOWED) return;
+  if (classicFullscreen() && covering) {
+    cover(win, false);
+    win.setFullScreen(true);
+  } else if (!classicFullscreen() && win.isFullScreen()) {
+    win.once("leave-full-screen", () => cover(win, true));
+    win.setFullScreen(false);
+  }
+}
+
 function createWindow() {
   const win = (mainWindow = new BrowserWindow({
-    fullscreen: !process.env.LIFEHUB_WINDOWED,
+    fullscreen: classicFullscreen() && !process.env.LIFEHUB_WINDOWED,
+    frame: false, // Life Hub draws its own title bar, which is also what you drag when it is a normal window
     width: 1440,
     height: 900,
     backgroundColor: "#0a0f1e",
@@ -1149,6 +1199,7 @@ function createWindow() {
   }));
   win.on("closed", () => (mainWindow = null));
   watchBackdrop(win);
+  if (!classicFullscreen() && !process.env.LIFEHUB_WINDOWED) cover(win, true);
   win.once("ready-to-show", () => void syncBackdrop());
   win.webContents.once("did-finish-load", () => void syncBackdrop());
   win.loadFile(join(__dirname, "..", "dist", "index.html"));
@@ -1159,7 +1210,7 @@ function createWindow() {
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.on("before-input-event", (_e, input) => {
     if (input.type !== "keyDown") return;
-    if (input.key === "F11") win.setFullScreen(!win.isFullScreen());
+    if (input.key === "F11") toggleFill();
     if (input.key === "F12") win.webContents.toggleDevTools();
   });
 }

@@ -579,6 +579,20 @@ await page.getByRole("button", { name: "Settings" }).click();
 await page.getByLabel("Block ads and trackers").check();
 await page.getByLabel(/Dark mode/).uncheck();
 
+// Filling the screen: F11 covers the whole display (one pixel taller, so Windows does not treat it as true full screen) and returns.
+const fill = () => app.evaluate(({ BrowserWindow, screen }) => {
+  const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() === "Life Hub");
+  return { win: w.getBounds(), display: screen.getDisplayMatching(w.getBounds()).bounds, full: w.isFullScreen(), resizable: w.isResizable() };
+});
+await page.evaluate(() => window.lifehub.invoke("window:toggleFullscreen"));
+let f = await fill();
+for (let i = 0; i < 30 && f.resizable; i++) { await new Promise((r) => setTimeout(r, 100)); f = await fill(); }
+assert.ok(!f.full && !f.resizable && f.win.x === f.display.x && f.win.y === f.display.y && f.win.width === f.display.width && f.win.height >= f.display.height, JSON.stringify(f));
+await page.evaluate(() => window.lifehub.invoke("window:toggleFullscreen"));
+f = await fill();
+for (let i = 0; i < 30 && !f.resizable; i++) { await new Promise((r) => setTimeout(r, 100)); f = await fill(); }
+assert.ok(!f.full && f.resizable && f.win.width < f.display.width, JSON.stringify(f));
+assert.equal(await page.getByLabel(/Use classic full screen/).isChecked(), false);
 // Backdrop mode is switched off for now; the repair button still puts the taskbar back.
 assert.equal(await page.getByLabel(/Backdrop mode/).count(), 0);
 await page.getByRole("button", { name: "Bring back the Windows taskbar" }).click();
