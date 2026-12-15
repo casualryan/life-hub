@@ -23,6 +23,10 @@ import { readableKind, readFileText } from "../core/reader.ts";
 import { breadcrumbs, isFolder, listFolder, previewFile, searchFiles } from "../core/files.ts";
 import { existsSync } from "node:fs";
 import { parse as parsePath } from "node:path";
+import { HomeStore, WIDGETS } from "../core/home.ts";
+import { OPEN_METEO, WeatherService } from "../core/weather.ts";
+import { localFeed, News, SUGGESTED_FEEDS } from "../core/news.ts";
+import { Writing } from "../core/writing.ts";
 import { Staff, STAFF, type StaffId, type StaffRequest } from "../core/staff.ts";
 import { FilePlans, looksSecret } from "../core/fileops.ts";
 import { PROJECT_CATEGORY, type Place, type BackupStatus, type Settings, type UiContext } from "../core/types.ts";
@@ -300,6 +304,15 @@ function endFocus(completed: boolean) {
   }
   return focusState();
 }
+
+// ---- home widgets ----------------------------------------------------------------
+
+const home = new HomeStore(db);
+const weatherBase = process.env.LIFEHUB_WEATHER_BASE; // automated tests point this at a stand-in
+const weather = new WeatherService(db, weatherBase ? { geocode: weatherBase + "/geocode", forecast: weatherBase + "/forecast" } : OPEN_METEO, app.getLocaleCountryCode() === "US" ? "F" : "C");
+const news = new News(db);
+const writing = new Writing(db);
+const homeState = () => ({ layout: home.layout(), widgets: WIDGETS });
 
 // ---- staff ----------------------------------------------------------------------
 
@@ -585,6 +598,53 @@ const handlers: Record<string, Handler> = {
   },
   "focus:start": (input) => startFocus(input ?? {}),
   "focus:stop": () => endFocus(false),
+  "home:get": () => homeState(),
+  "home:save": (layout) => {
+    home.save(layout);
+    return homeState();
+  },
+  "home:reset": () => {
+    home.reset();
+    return homeState();
+  },
+  "weather:get": async (force?: boolean) => ({ place: weather.place(), units: weather.units(), weather: await weather.get(new Date(), !!force) }),
+  "weather:search": (name: string) => weather.search(String(name ?? "")),
+  "weather:setPlace": (place) => weather.setPlace(place ?? null),
+  "weather:setUnits": (units) => weather.setUnits(units),
+  "news:get": (force?: boolean) => news.get(new Date(), !!force),
+  "news:suggested": () => {
+    const place = weather.place();
+    return [...(place ? [localFeed(place.region ? `${place.name}, ${place.region.split(",")[0]}` : place.name)] : []), ...SUGGESTED_FEEDS];
+  },
+  "news:addFeed": (url: string, name?: string) => news.addFeed(String(url ?? ""), name ? String(name) : undefined),
+  "news:removeFeed": (url: string) => news.removeFeed(String(url)),
+  "news:open": async (url: string) => {
+    // Headlines open in the normal browser, and only real web addresses.
+    if (!/^https?:\/\//i.test(String(url))) throw new Error("That link can't be opened.");
+    await shell.openExternal(String(url));
+  },
+  "writing:get": () => writing.progress(),
+  "writing:add": async () => {
+    if (process.env.LIFEHUB_WRITING_PICK) {
+      writing.add(process.env.LIFEHUB_WRITING_PICK); // automated test: no file dialog
+      return writing.progress();
+    }
+    const start = places().find((p) => p.name === "Documents")?.path ?? places()[0]?.path;
+    const res = await dialog.showOpenDialog(mainWindow!, { title: "Choose a Scrivener project (.scrivx) or a document to track", defaultPath: start, properties: ["openFile"], filters: [{ name: "Writing", extensions: ["scrivx", "docx", "rtf", "txt", "md", "pdf", "fountain"] }] });
+    if (res.canceled || !res.filePaths[0]) return writing.progress();
+    const picked = res.filePaths[0];
+    writing.add(/\.scrivx$/i.test(picked) && /\.scriv$/i.test(dirname(picked)) ? dirname(picked) : picked);
+    return writing.progress();
+  },
+  "writing:addPath": (path: string) => {
+    writing.add(String(path));
+    return writing.progress();
+  },
+  "writing:remove": (path: string) => {
+    writing.remove(String(path));
+    return writing.progress();
+  },
+  "staff:latestReview": () => staff.reports(200).map((r) => r).find((r) => r.staff === "advisor") ?? null,
   "staff:state": () => staffState(),
   "staff:run": async (id: StaffId, req?: StaffRequest) => (await runStaff(id, req ?? {})).id,
   "staff:report": (id: number) => {

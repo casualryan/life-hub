@@ -33,13 +33,13 @@ Installing a newer release over an older one keeps all your data.
 - **Projects.** A page per project that gathers everything connected to it. Open a project and tell Petunia something; it lands inside.
 - **Undo.** Every change Petunia makes has an Undo button under her reply.
 - **Tidy-up.** About once a day while the app is open, Petunia reviews your memories and proposes merges, better categories and missing connections. Nothing changes until you accept, and accepted changes can be undone.
-- **Home.** The opening page: a short note from Petunia, older memories worth revisiting, your projects and recent activity.
+- **Home.** A screen of widgets you arrange yourself. Press "Edit home" to drag widgets by their title, resize them from the corner, remove them or add others. Widgets: Today (events, reminders, due tasks), Focus (one-click start), Writing progress (word counts for the Scrivener projects or documents you pick, with today's and this week's change), From the Advisor (the latest review's suggestions), Weather (a place you choose, from the free Open-Meteo service), News (headlines from the feeds you choose; they open in your browser), Petunia's note, Projects, Worth revisiting and Recently touched.
 - **Rich formatting.** Petunia can lay out stats, comparisons and lists as tables and bullet points, in her replies and in stored memories.
 - **Answer buttons.** When a request is ambiguous, Petunia asks and offers the likely answers as buttons, plus Custom to type your own.
 - **Backup.** A full copy of the database is saved once a day to `Documents\\Life Hub Backups` (changeable in Settings), keeping the last 30 days. Settings also has "Export as text files", which writes every memory as a readable file.
 - **Keys:** F11 toggles full screen.
 
-Not built yet: more staff (researcher, planner), home screen widgets, an apps launcher, clipboard history.
+Not built yet: more staff (researcher, planner), an apps launcher, clipboard history.
 
 ## Where your data lives
 

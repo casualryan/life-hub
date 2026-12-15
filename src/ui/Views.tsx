@@ -1,6 +1,5 @@
-import { TodayPanel } from "./Calendar.tsx";
 import { useEffect, useState } from "react";
-import { api, type Briefing, type Item, type SearchHit, type Suggestion } from "./api.ts";
+import { api, type Item, type SearchHit, type Suggestion } from "./api.ts";
 import { asRow, Cards, Detail } from "./Cards.tsx";
 import { fmtDate, fmtTime, friendly } from "./util.ts";
 import { Rich } from "./Rich.tsx";
@@ -11,11 +10,6 @@ interface Common {
   onOpenItem: (id: number) => void;
 }
 
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 5 ? "Still up." : h < 12 ? "Good morning." : h < 18 ? "Good afternoon." : "Good evening.";
-}
-
 /** A tab that is planned but not built: says what is coming instead of pretending. */
 export function SoonView({ title, lines }: { title: string; lines: string[] }) {
   return (
@@ -23,67 +17,6 @@ export function SoonView({ title, lines }: { title: string; lines: string[] }) {
       <h1>{title}</h1>
       <div className="pill muted">Not built yet</div>
       {lines.map((l) => <p key={l}>{l}</p>)}
-    </div>
-  );
-}
-
-// ---- Home --------------------------------------------------------------------
-
-export function HomeView({ version, onChanged, onOpenItem, onOpenTidy, onOpenCalendar }: Common & { onOpenTidy: () => void; onOpenCalendar: () => void }) {
-  const [b, setB] = useState<Briefing | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-
-  useEffect(() => {
-    api.briefing().then(setB);
-  }, [version]);
-  useEffect(() => {
-    // Written by Petunia once a day; the page is complete without it if she can't be reached.
-    api.briefingNote().then(setNote, () => setNote(""));
-  }, []);
-
-  if (!b) return null;
-  const grid = { selectedId: selected, onSelect: setSelected, version, onChanged, onOpenItem };
-  return (
-    <div className="page">
-      <h1 className="hero">{greeting()}</h1>
-      <TodayPanel version={version} onOpenCalendar={onOpenCalendar} />
-      {b.total === 0 ? (
-        <div className="empty">Nothing stored yet. Tell Petunia an idea, a goal, or anything worth remembering, and this page will start each day with what matters.</div>
-      ) : (
-        <>
-          <div className="briefing">
-            {note === null ? <span className="thinking">Writing today's note…</span> : <Rich text={note || `You have ${b.total} ${b.total === 1 ? "memory" : "memories"} stored, ${b.addedThisWeek} added this week.`} />}
-            <div className="from">From Petunia, today</div>
-          </div>
-          {b.pendingSuggestions > 0 && (
-            <button className="banner" onClick={onOpenTidy}>
-              {b.pendingSuggestions} tidy-up {b.pendingSuggestions === 1 ? "suggestion is" : "suggestions are"} waiting for your decision →
-            </button>
-          )}
-          {b.revisit.length > 0 && (
-            <>
-              <h2>Worth revisiting</h2>
-              <Cards rows={b.revisit.map(asRow)} {...grid} />
-            </>
-          )}
-          {b.projects.length > 0 && (
-            <>
-              <h2>Projects</h2>
-              <div className="grid">
-                {b.projects.map((p) => (
-                  <button key={p.item.id} className="card project-card" onClick={() => onOpenItem(p.item.id)}>
-                    <div className="card-title">{p.item.title}</div>
-                    <div className="card-body">{p.linked} {p.linked === 1 ? "memory" : "memories"}</div>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          <h2>Recently touched</h2>
-          <Cards rows={b.recent.map(asRow)} {...grid} />
-        </>
-      )}
     </div>
   );
 }

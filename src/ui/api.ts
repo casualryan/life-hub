@@ -14,6 +14,12 @@ export interface FocusState { running: { project: string; endsAt: number; minute
 import type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest } from "../core/staff.ts";
 export type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest };
 export interface StaffState { members: StaffMember[]; reports: Omit<StaffReport, "content">[]; working: StaffId[]; unread: number; schedule: AdvisorSchedule; nextReview: string | null }
+import type { LayoutItem, WidgetInfo } from "../core/home.ts";
+import type { Place as WeatherPlace, Weather } from "../core/weather.ts";
+import type { Feed, NewsItem, NewsResult } from "../core/news.ts";
+import type { WritingProgress } from "../core/writing.ts";
+export type { Feed, LayoutItem, NewsItem, NewsResult, Weather, WeatherPlace, WidgetInfo, WritingProgress };
+export interface HomeState { layout: LayoutItem[]; widgets: WidgetInfo[] }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
 
@@ -80,6 +86,22 @@ export const api = {
   focusChooseApp: () => call<string | null>("focus:chooseApp"),
   focusStart: (projectId: number, minutes: number) => call<FocusState>("focus:start", { projectId, minutes }),
   focusStop: () => call<FocusState>("focus:stop"),
+  home: () => call<HomeState>("home:get"),
+  homeSave: (layout: LayoutItem[]) => call<HomeState>("home:save", layout),
+  homeReset: () => call<HomeState>("home:reset"),
+  weather: (force = false) => call<{ place: WeatherPlace | null; units: "F" | "C"; weather: Weather | null }>("weather:get", force),
+  weatherSearch: (name: string) => call<WeatherPlace[]>("weather:search", name),
+  weatherSetPlace: (place: WeatherPlace | null) => call<void>("weather:setPlace", place),
+  weatherSetUnits: (units: "F" | "C") => call<void>("weather:setUnits", units),
+  news: (force = false) => call<NewsResult>("news:get", force),
+  newsSuggested: () => call<Feed[]>("news:suggested"),
+  newsAddFeed: (url: string, name?: string) => call<Feed[]>("news:addFeed", url, name),
+  newsRemoveFeed: (url: string) => call<Feed[]>("news:removeFeed", url),
+  newsOpen: (url: string) => call<void>("news:open", url),
+  writing: () => call<WritingProgress[]>("writing:get"),
+  writingAdd: () => call<WritingProgress[]>("writing:add"),
+  writingRemove: (path: string) => call<WritingProgress[]>("writing:remove", path),
+  latestReview: () => call<StaffReport | null>("staff:latestReview"),
   staff: () => call<StaffState>("staff:state"),
   staffRun: (id: StaffId, req: StaffRequest = {}) => call<number>("staff:run", id, req),
   staffReport: (id: number) => call<StaffReport | null>("staff:report", id),

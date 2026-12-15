@@ -36,7 +36,7 @@ const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "ke
 writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
 mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -168,7 +168,8 @@ await page.locator(".card.open").waitFor({ state: "detached" });
 // Today: Petunia's note plus the day's picks.
 await tab("Home");
 await page.getByText("Good morning. You have been busy").waitFor();
-await page.locator(".main .card").filter({ hasText: "Mars book" }).first().waitFor();
+await page.getByRole("region", { name: "Petunia's note" }).waitFor();
+for (const name of ["Today", "Focus", "Writing progress", "From the Advisor", "Weather", "News"]) await page.getByRole("region", { name, exact: true }).waitFor();
 await page.waitForTimeout(400); // let the tab transition finish
 await shot("7-today.png");
 await tab("Apps");
@@ -410,6 +411,65 @@ await page.getByRole("button", { name: "Delete report" }).click();
 await page.getByRole("region", { name: "Reports" }).getByRole("button").first().waitFor();
 assert.equal(await page.getByRole("region", { name: "Reports" }).getByRole("button").count(), 2);
 
+// Home: widgets filled from the rest of the app, then rearranged in edit mode.
+await tab("Home");
+const widget = (name) => page.getByRole("region", { name, exact: true });
+await widget("Today").getByText(/Nothing on today|Open calendar/).first().waitFor();
+await widget("Focus").getByRole("button", { name: /^Start .+ on Fox novel$/ }).waitFor();
+await widget("From the Advisor").getByText("Book one 45 minute focus session on the Fox novel.").waitFor();
+await widget("From the Advisor").getByText("Focus time:").waitFor({ state: "detached" }); // only the suggestions, not the whole review
+// Weather: nothing is fetched until a place is chosen.
+assert.equal(mock.hits.filter((u) => u.startsWith("/weather/")).length, 0);
+await widget("Weather").getByLabel("Town or city").fill("Portland");
+await widget("Weather").getByRole("button", { name: "Find" }).click();
+await widget("Weather").getByRole("button", { name: /Portland.*Oregon/ }).click();
+await widget("Weather").getByText("42°").waitFor();
+await widget("Weather").getByText("Light rain").waitFor();
+await widget("Weather").getByText("Portland, Oregon").waitFor();
+// News: suggestions include local news for that place; a feed added by address shows its headlines.
+await widget("News").getByText("Local news: Portland, Oregon").waitFor();
+await widget("News").getByLabel("Feed address").fill(mock.url.replace(/\/v1$/, "/feed.xml"));
+await widget("News").getByRole("button", { name: "Add", exact: true }).last().click();
+await widget("News").getByRole("button", { name: /Quarry reopens after 10 years/ }).waitFor();
+await widget("News").getByText(/Quarry Town Gazette · 1 h ago/).waitFor();
+// Writing progress: the Scrivener manuscript's words (14), tracked from today.
+await widget("Writing progress").getByRole("button", { name: "Choose what to track →" }).click();
+await widget("Writing progress").getByText("Rock Hero").waitFor();
+await widget("Writing progress").getByText("14 words").waitFor();
+await widget("Writing progress").getByText("Tracking starts today").waitFor();
+await shot("26-home.png");
+// Edit mode: add a widget, move one, resize one, remove one.
+const layoutNow = () => page.evaluate(() => window.lifehub.invoke("home:get").then((r) => Object.fromEntries(r.value.layout.map((l) => [l.i, l]))));
+const before = await layoutNow();
+await page.getByRole("button", { name: "Edit home" }).click();
+await page.getByRole("button", { name: "Add a widget" }).click();
+await page.getByRole("menuitem", { name: /Recently touched/ }).click();
+await widget("Recently touched").getByText("Mars book").waitFor();
+const grab = async (locator, dx, dy) => {
+  const b = await locator.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + dx / 2, b.y + b.height / 2 + dy / 2, { steps: 6 });
+  await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2 + dy, { steps: 6 });
+  await page.mouse.up();
+};
+await widget("Today").locator(".react-resizable-handle").scrollIntoViewIfNeeded();
+await grab(widget("Today").locator(".react-resizable-handle"), 0, -120);
+await page.waitForFunction((h) => window.lifehub.invoke("home:get").then((r) => r.value.layout.find((l) => l.i === "today").h < h), before.today.h);
+await widget("Weather").locator(".widget-head h2").scrollIntoViewIfNeeded();
+await grab(widget("Weather").locator(".widget-head h2"), -500, 0);
+await page.waitForFunction((x) => window.lifehub.invoke("home:get").then((r) => r.value.layout.find((l) => l.i === "weather").x < x), before.weather.x);
+await page.getByRole("button", { name: "Remove Petunia's note" }).click();
+await widget("Petunia's note").waitFor({ state: "detached" });
+await shot("27-home-edit.png");
+await page.getByRole("button", { name: "Done" }).click();
+await page.getByRole("button", { name: "Edit home" }).waitFor();
+const after = await layoutNow();
+assert.ok(after.recent && !after.note && after.today.h < before.today.h && after.weather.x < before.weather.x, "the new arrangement is saved");
+// Outside edit mode nothing can be dragged.
+await grab(widget("Weather").locator(".widget-head h2"), 300, 0);
+assert.deepEqual(await layoutNow(), after);
+
 // Dictation: speak, stop, and the words land in the message box (not sent until you choose to).
 await box.fill("Note:");
 await page.getByRole("button", { name: "Dictate" }).click();
@@ -457,9 +517,15 @@ assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindo
 await app.close();
 app = await launch();
 page = await app.firstWindow();
+await tab("Memory");
 await page.locator(".card").filter({ hasText: "teleported to mars" }).first().waitFor();
 await page.getByText("Here's what I have").waitFor();
 assert.equal(await page.getByRole("dialog").count(), 0, "settings should not reopen once configured");
+// The Home arrangement survived the restart.
+await tab("Home");
+await page.getByRole("region", { name: "Recently touched" }).getByText("Mars book").waitFor();
+assert.equal(await page.getByRole("region", { name: "Petunia's note" }).count(), 0);
+await page.getByRole("region", { name: "Weather" }).getByText("42°").waitFor();
 
 // Backup and export from Settings.
 rmSync(backupDir, { recursive: true, force: true }); // the app may already have made today's automatic backup

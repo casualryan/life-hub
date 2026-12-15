@@ -7,7 +7,8 @@ import { CalendarView } from "./Calendar.tsx";
 import { AppsStrip } from "./AppsStrip.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { FilesView } from "./Files.tsx";
-import { HomeView, MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
+import { HomeView } from "./Home.tsx";
+import { MemoryView, ProjectView, SoonView, TidyView } from "./Views.tsx";
 
 const TABS = ["home", "memory", "files", "calendar", "apps", "focus", "staff"] as const;
 type Tab = (typeof TABS)[number];
@@ -190,7 +191,7 @@ export function App() {
         )}
 
         <main className="main" key={tab}>
-          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} onOpenCalendar={() => setTab("calendar")} />}
+          {tab === "home" && <HomeView {...common} onOpenTidy={() => openMemory({ name: "tidy" })} onOpenCalendar={() => setTab("calendar")} onOpenFocus={() => setTab("focus")} onOpenStaff={(id) => { setTab("staff"); if (id) setOpenReport(id); }} />}
           {tab === "memory" && page.name === "list" && <MemoryView {...common} category={category} query={query} setQuery={setQuery} selectedId={selectedId} setSelectedId={setSelectedId} />}
           {tab === "memory" && page.name === "project" && <ProjectView key={page.id} {...common} id={page.id} onGone={() => setPage({ name: "list" })} />}
           {tab === "memory" && page.name === "tidy" && <TidyView version={version} onChanged={refresh} />}

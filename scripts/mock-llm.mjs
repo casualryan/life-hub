@@ -241,7 +241,9 @@ export function startMockLlm(port = 0) {
   const requests = [];
   const state = { release: null, google: { events: [], nextId: 1, challenges: new Map(), accessTokens: new Set(), serviceTokens: new Set(), service: null, refreshToken: "rt-1", tokenRequests: [] } };
   const installer = Buffer.from("MZ stand-in installer " + "x".repeat(5000));
+  const hits = [];
   const server = http.createServer((req, res) => {
+    hits.push(req.url);
     if (req.url.startsWith("/google/")) return fakeGoogle(req, res, state.google);
     // Stand-in for GitHub releases, so the updater can be tested.
     if (req.url === "/repos/casualryan/life-hub/releases/latest") {
@@ -249,6 +251,13 @@ export function startMockLlm(port = 0) {
       return res.end(JSON.stringify(state.release ?? { tag_name: "v9.9.9", assets: [{ name: "Life.Hub.Setup.9.9.9.exe", browser_download_url: `http://${req.headers.host}/download/setup.exe`, size: installer.length, digest: "sha256:" + createHash("sha256").update(installer).digest("hex") }] }));
     }
     if (req.url === "/download/setup.exe") return res.end(installer);
+    // Stand-ins for the weather service and a news feed, for the Home widgets.
+    if (req.url.startsWith("/weather/geocode")) return res.end(JSON.stringify({ results: [{ name: "Portland", admin1: "Oregon", country: "United States", latitude: 45.52, longitude: -122.68 }, { name: "Portland", admin1: "Maine", country: "United States", latitude: 43.66, longitude: -70.26 }] }));
+    if (req.url.startsWith("/weather/forecast")) {
+      const days = [0, 1, 2, 3, 4].map((n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10));
+      return res.end(JSON.stringify({ current: { temperature_2m: 41.6, apparent_temperature: 36.2, weather_code: 61, wind_speed_10m: 8.4, is_day: 1 }, daily: { time: days, weather_code: [61, 3, 0, 2, 71], temperature_2m_max: [44, 47, 51, 49, 33], temperature_2m_min: [35, 37, 39, 36, 25], precipitation_probability_max: [80, 20, 5, 10, 60] } }));
+    }
+    if (req.url === "/feed.xml") return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>Quarry Town Gazette</title><item><title>Quarry reopens after 10 years</title><link>https://example.com/quarry</link><pubDate>${new Date(Date.now() - 3_600_000).toUTCString()}</pubDate></item><item><title>Council votes on rock tax</title><link>https://example.com/tax</link><pubDate>${new Date(Date.now() - 7_200_000).toUTCString()}</pubDate></item></channel></rss>`);
     if (req.url === "/v1/audio/transcriptions") {
       // Speech-to-text stand-in: checks the upload looks right, then "hears" a fixed sentence.
       const parts = [];
@@ -280,7 +289,7 @@ export function startMockLlm(port = 0) {
       res.end(JSON.stringify({ error: { message: "not found" } }));
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, state, url: `http://127.0.0.1:${server.address().port}/v1` })));
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, hits, state, url: `http://127.0.0.1:${server.address().port}/v1` })));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

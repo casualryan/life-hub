@@ -10,6 +10,8 @@ const CHANNELS = [
   "backup:status", "backup:now", "backup:export", "backup:open", "backup:choose",
   "dictation:transcribe", "apps:list", "apps:activate",
   "focus:state", "focus:saveProject", "focus:removeProject", "focus:chooseApp", "focus:start", "focus:stop",
+  "home:get", "home:save", "home:reset", "weather:get", "weather:search", "weather:setPlace", "weather:setUnits",
+  "news:get", "news:suggested", "news:addFeed", "news:removeFeed", "news:open", "writing:get", "writing:add", "writing:addPath", "writing:remove", "staff:latestReview",
   "staff:state", "staff:run", "staff:report", "staff:removeReport", "staff:setSchedule", "staff:chooseFile",
   "tasks:list", "tasks:add", "tasks:update", "tasks:remove",
   "calendar:status", "calendar:setClient", "calendar:connect", "calendar:chooseKey", "calendar:connectService", "calendar:disconnect", "calendar:events", "calendar:deleteEvent", "calendar:open",

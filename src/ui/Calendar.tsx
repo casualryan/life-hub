@@ -306,23 +306,23 @@ export function CalendarView({ version, onChanged, onOpenSettings }: { version: 
 }
 
 /** Home page: what is on today. Shows nothing when the day is empty. */
-export function TodayPanel({ version, onOpenCalendar }: { version: number; onOpenCalendar: () => void }) {
+/** Today's events, reminders and due tasks, for the Home screen. */
+export function TodayWidget({ version, onOpenCalendar }: { version: number; onOpenCalendar: () => void }) {
   const [events, setEvents] = useState<CalEvent[]>([]);
+  const [connected, setConnected] = useState(true);
   const { tasks } = useTasks(version, false);
   useEffect(() => {
     const from = startOfDay(new Date());
-    api.calStatus().then((s) => (s.connected ? api.calEvents(from, addDays(from, 1)) : [])).then(setEvents, () => setEvents([]));
+    api.calStatus().then((s) => { setConnected(s.connected); return s.connected ? api.calEvents(from, addDays(from, 1)) : []; }).then(setEvents, () => setEvents([]));
   }, [version]);
   const today = dayKey(new Date());
   const due = tasks.filter((t) => { const k = taskDay(t); return k !== null && k <= today; });
-  if (!events.length && !due.length) return null;
   return (
-    <section className="today-panel" aria-label="Today">
-      <h2>Today</h2>
-      <button className="today-card" onClick={onOpenCalendar}>
-        {events.map((e) => <div key={e.id} className="agenda-row"><span className="agenda-time">{e.allDay ? "All day" : time(e.start)}</span><span className="agenda-title">{e.title}</span></div>)}
-        {due.map((t) => <div key={"t" + t.id} className="agenda-row"><span className="agenda-time">{taskDay(t)! < today ? "Overdue" : taskTime(t) ?? "Task"}</span><span className="agenda-title">{t.title}</span></div>)}
-      </button>
-    </section>
+    <div className="w-today">
+      {!events.length && !due.length && <div className="w-empty">Nothing on today.{!connected && " Connect Google Calendar in Settings to see your events here."}</div>}
+      {events.map((e) => <div key={e.id} className="agenda-row"><span className="agenda-time">{e.allDay ? "All day" : time(e.start)}</span><span className="agenda-title">{e.title}</span></div>)}
+      {due.map((t) => <div key={"t" + t.id} className="agenda-row"><span className="agenda-time">{taskDay(t)! < today ? "Overdue" : taskTime(t) ?? "Task"}</span><span className="agenda-title">{t.title}</span></div>)}
+      <button className="link w-more" onClick={onOpenCalendar}>Open calendar →</button>
+    </div>
   );
 }

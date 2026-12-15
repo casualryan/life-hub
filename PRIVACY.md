@@ -6,6 +6,8 @@ Life Hub is a personal desktop app. It has no server of its own and its author c
 - **What leaves your computer.** Only what is needed to do what you ask:
   - Messages to the assistant, and voice recordings when you use dictation, are sent to the AI service you configured (by default OpenAI), using your own API key.
   - If you connect Google Calendar, Life Hub reads and changes events on your calendar by talking directly to Google, using your own Google service account or client ID. Calendar data is shown in the app and is not sent anywhere else, except that events the assistant looks up are included in that conversation with the AI service.
+  - If you choose a place in the Weather widget, that place's coordinates are sent to the weather service Open-Meteo to get the forecast. Nothing else about you is sent.
+  - If you add feeds to the News widget, Life Hub downloads those feeds from their publishers, as a browser would. Nothing is fetched while no feed is added. Staff reports (Advisor, Editor) are written by the same AI service as the assistant, from the material they read.
   - Checking for updates asks GitHub for the newest version.
 - **Google user data.** Life Hub requests the `calendar.events` permission only. It uses it to show, add, change and delete events at your request. The sign-in is stored encrypted on your computer. Nothing is shared with or sold to anyone. Disconnect at any time on the Calendar tab, or at myaccount.google.com/permissions.
 - **No tracking.** No analytics, advertising or telemetry.
