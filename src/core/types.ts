@@ -143,6 +143,8 @@ export interface Settings {
   /** Height Windows keeps free for its taskbar at the bottom of the main screen. */
   backdropGap: number;
   backdropProblem: string | null;
+  /** While backdrop mode is on trial: when it reverts by itself (ms since 1970) unless confirmed. */
+  backdropTrialEnds: number | null;
   /** Keyboard shortcut that shows or hides Life Hub from anywhere. Empty = off. */
   toggleHotkey: string;
   /** Keyboard shortcut that opens the quick-capture box from anywhere. Empty = off. */

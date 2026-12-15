@@ -5,12 +5,13 @@ import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
 import { parseStartApps, ProgramShelf, scanStartMenu, START_APPS_SCRIPT, tidyPrograms, type Program } from "../core/programs.ts";
+import { isBehind, loadKoffi, pinToBack, type BackPin } from "../core/zorder.ts";
 import { AdBlock, COLLECT_DOM } from "../core/adblock.ts";
 import { app, BrowserWindow, WebContentsView, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
 import { checkForUpdate, downloadUpdate, GITHUB_SOURCE, type UpdateInfo, type UpdateSource } from "../core/update.ts";
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
@@ -104,7 +105,8 @@ function getSettings(): Settings {
     classicFullscreen: classicFullscreen(),
     readerAdblock: kvGet(db, "readerAdblock") !== "0",
     readerDark: kvGet(db, "readerDark") === "1",
-    backdrop: false,
+    backdrop: backdropOn,
+    backdropTrialEnds,
     backdropGap: backdropGap(),
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
     captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
@@ -931,13 +933,16 @@ const handlers: Record<string, Handler> = {
     setTimeout(() => app.quit(), 1500);
     return { installer, started: true };
   },
+  "backdrop:set": async (on: boolean) => {
+    await setBackdrop(!!on);
+    return getSettings();
+  },
+  "backdrop:confirm": () => {
+    confirmBackdrop();
+    return getSettings();
+  },
   "backdrop:restore": async () => {
-    kvSet(db, "backdrop", "0");
-    // Installers from earlier updates have done their job; do not let them pile up.
-    try {
-      rmSync(join(app.getPath("temp"), "life-hub-update"), { recursive: true, force: true });
-    } catch {}
-    raised = false;
+    await setBackdrop(false);
     taskbarHidden = false;
     await windowsDo("show");
     kvSet(db, "taskbarHidden", "0");
@@ -1020,19 +1025,24 @@ function showMain() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-  if (backdropWanted()) mainWindow.moveTop();
 }
 
 // ---- backdrop mode ---------------------------------------------------------------
-// Life Hub as the main screen's backdrop: Windows' own taskbar is hidden there, and Life Hub
-// stays behind other windows even when clicked. Everything is undone when Life Hub is hidden,
-// minimized or quit, and the helper puts the taskbar back by itself if Life Hub ever dies.
+// Life Hub as the main screen's backdrop: Windows' own taskbar is hidden there and Life Hub stays
+// behind other windows even when clicked (see core/zorder.ts for how). Safety nets, because this
+// reaches into Windows: it is off unless switched on; switching it on is a trial that reverts by
+// itself unless confirmed; Ctrl+Alt+Shift+B switches it off from anywhere; everything is undone
+// when Life Hub is hidden, minimized or quit; and the taskbar helper puts the taskbar back by
+// itself if Life Hub dies.
 const backdropLog: string[] = []; // what the automated test "did to Windows"
 (globalThis as any).lifehubBackdrop = backdropLog;
-// Switched off: on a real PC (v0.1.29) the window flashed and could not be brought forward. Pushing a
-// window back after Windows has raised it is not reliable; this needs a different approach before it returns.
-const backdropWanted = () => false;
+const BACKDROP_OFF_KEYS = "Control+Alt+Shift+B";
+const BACKDROP_TRIAL_MS = Number(process.env.LIFEHUB_BACKDROP_TRIAL_MS) || 20_000;
+let backdropOn = false;
+let backdropTrialEnds: number | null = null;
+let backdropTrialTimer: ReturnType<typeof setTimeout> | null = null;
 let taskbarHidden = false;
+let pin: BackPin | null = null;
 let raised = false; // brought to the front on purpose (the show/hide shortcut); stays there until you leave it
 let backdropProblem: string | null = null;
 
@@ -1046,11 +1056,7 @@ function backdropGap(): number {
     return 0;
   }
 }
-function mainHwnd(): number {
-  const b = mainWindow!.getNativeWindowHandle();
-  return b.length >= 8 ? Number(b.readBigUInt64LE()) : b.readUInt32LE();
-}
-async function windowsDo(what: "hide" | "show" | "keep" | "back"): Promise<void> {
+async function windowsDo(what: "hide" | "show" | "keep"): Promise<void> {
   if (process.env.LIFEHUB_FAKE_APPS) return void backdropLog.push(what);
   if (process.platform !== "win32") return;
   if (what === "hide") {
@@ -1061,40 +1067,82 @@ async function windowsDo(what: "hide" | "show" | "keep" | "back"): Promise<void>
     } catch {
       await powershell(SHOW_TASKBAR_SCRIPT); // the helper is not answering; do it the slow way
     }
-  } else if (what === "keep") await windowLister.keepTaskbarHidden();
-  else if (mainWindow && !mainWindow.isDestroyed()) await windowLister.sendToBack(mainHwnd());
+  } else await windowLister.keepTaskbarHidden();
 }
+function makePin(win: BrowserWindow): BackPin {
+  if (process.env.LIFEHUB_FAKE_APPS) {
+    backdropLog.push("pin");
+    return { lift: () => void backdropLog.push("lift"), sink: () => void backdropLog.push("sink"), release: () => void backdropLog.push("release"), refusals: () => 0 };
+  }
+  if (process.platform !== "win32") throw new Error("Backdrop mode works on Windows only.");
+  return pinToBack(win);
+}
+const backdropChanged = () => mainWindow?.webContents.send("backdrop:changed", getSettings());
 /** Makes Windows match the setting and what the Life Hub window is doing right now. */
 async function syncBackdrop(): Promise<void> {
-  const want = backdropWanted() && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+  const win = mainWindow;
+  const want = backdropOn && !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
   try {
+    if (want && !pin) pin = makePin(win!); // first, and it throws if this PC cannot do it, before anything is hidden
+    if (!want && pin) {
+      pin.release();
+      pin = null;
+      raised = false;
+    }
     if (want !== taskbarHidden) {
       if (want) kvSet(db, "taskbarHidden", "1"); // noted first, so a crash right now is still repaired at the next start
       await windowsDo(want ? "hide" : "show");
       taskbarHidden = want;
       if (!want) kvSet(db, "taskbarHidden", "0");
     }
-    if (want && !raised) await windowsDo("back");
     backdropProblem = null;
   } catch (e) {
-    backdropProblem = (e as Error).message;
-    if (want) {
-      // Could not set it up: switch the mode off and make sure the taskbar is there.
-      kvSet(db, "backdrop", "0");
-      taskbarHidden = false;
-      await windowsDo("show").catch(() => {});
-      kvSet(db, "taskbarHidden", "0");
-    }
+    const problem = (e as Error).message;
+    if (want) await setBackdrop(false, `Backdrop mode could not be turned on: ${problem}`);
+    else backdropProblem = problem;
   }
 }
-function watchBackdrop(win: BrowserWindow) {
-  win.on("focus", () => {
-    if (taskbarHidden && !raised) void windowsDo("back").catch(() => {});
-  });
-  win.on("blur", () => {
-    if (!raised) return;
+/** Switches the mode. Switching on starts a trial that ends by itself unless it is confirmed. */
+async function setBackdrop(on: boolean, problem: string | null = null): Promise<void> {
+  if (backdropTrialTimer) clearTimeout(backdropTrialTimer);
+  backdropTrialTimer = null;
+  backdropTrialEnds = null;
+  backdropOn = on;
+  if (!on) kvSet(db, "backdrop", "0");
+  try {
+    if (on) globalShortcut.register(BACKDROP_OFF_KEYS, () => void setBackdrop(false));
+    else globalShortcut.unregister(BACKDROP_OFF_KEYS);
+  } catch {}
+  if (on) {
+    backdropTrialEnds = Date.now() + BACKDROP_TRIAL_MS;
+    backdropTrialTimer = setTimeout(() => void setBackdrop(false, "Backdrop mode was not confirmed, so it switched itself off."), BACKDROP_TRIAL_MS);
+  } else {
+    try {
+      pin?.release();
+    } catch {}
+    pin = null;
     raised = false;
-    if (taskbarHidden) void windowsDo("back").catch(() => {});
+  }
+  await syncBackdrop();
+  if (!on) {
+    backdropProblem = problem;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) mainWindow.moveTop();
+  }
+  backdropChanged();
+}
+function confirmBackdrop() {
+  if (!backdropOn) return;
+  if (backdropTrialTimer) clearTimeout(backdropTrialTimer);
+  backdropTrialTimer = null;
+  backdropTrialEnds = null;
+  kvSet(db, "backdrop", "1");
+  backdropChanged();
+}
+function watchBackdrop(win: BrowserWindow) {
+  win.on("blur", () => {
+    if (!raised || !pin) return;
+    raised = false;
+    pin.sink();
   });
   for (const event of ["show", "hide", "minimize", "restore"] as const) win.on(event as any, () => void syncBackdrop());
   setInterval(() => {
@@ -1102,16 +1150,55 @@ function watchBackdrop(win: BrowserWindow) {
   }, 2000);
 }
 
+/** Run by the build on real Windows: proves a pinned window stays behind another when asked to come forward. */
+async function backdropSelfTest(resultFile: string) {
+  const out: Record<string, unknown> = {};
+  try {
+    const koffi = loadKoffi();
+    const make = (x: number) => new BrowserWindow({ x, y: 80, width: 420, height: 320, show: true });
+    const a = make(80), b = make(240);
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const behind = () => isBehind(koffi, a.getNativeWindowHandle(), b.getNativeWindowHandle());
+    await wait(800);
+    b.moveTop();
+    const testPin = pinToBack(a, koffi);
+    await wait(300);
+    a.moveTop();
+    a.focus();
+    a.show();
+    await wait(600);
+    out.heldBehind = behind();
+    out.refusals = testPin.refusals();
+    testPin.lift();
+    await wait(300);
+    out.liftedInFront = !behind();
+    testPin.sink();
+    await wait(300);
+    out.sunkBehind = behind();
+    testPin.release();
+    a.moveTop();
+    await wait(600);
+    out.freeAfterRelease = !behind();
+    out.ok = out.heldBehind === true && out.liftedInFront === true && out.sunkBehind === true && out.freeAfterRelease === true;
+  } catch (e) {
+    out.ok = false;
+    out.error = String((e as Error).stack ?? e);
+  }
+  writeFileSync(resultFile, JSON.stringify(out, null, 2));
+  app.exit(0);
+}
+
 /** The overlay flip: in front and focused → tuck away; anything else → bring to front. */
 function toggleMain() {
   if (!mainWindow) return;
-  if (taskbarHidden) {
+  if (pin) {
     // As the backdrop, the shortcut lifts Life Hub over everything, or lets it sink back.
     if (raised && mainWindow.isFocused()) {
       raised = false;
-      void windowsDo("back").catch(() => {});
+      pin.sink();
     } else {
       raised = true;
+      pin.lift();
       showMain();
     }
     return;
@@ -1153,6 +1240,7 @@ function showCapture() {
 
 function registerHotkeys() {
   globalShortcut.unregisterAll();
+  if (backdropOn) try { globalShortcut.register(BACKDROP_OFF_KEYS, () => void setBackdrop(false)); } catch {}
   const s = getSettings();
   const problems: string[] = [];
   const claim = (keys: string, what: string, fn: () => void) => {
@@ -1297,10 +1385,16 @@ if (!app.requestSingleInstanceLock()) {
     // The app's own pages may use the microphone (for dictation) and nothing else.
     session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === "media" && wc.getURL().startsWith("file:")));
     session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && !!wc?.getURL().startsWith("file:"));
+    if (process.env.LIFEHUB_SELFTEST) return void backdropSelfTest(process.env.LIFEHUB_SELFTEST);
+    // Installers from earlier updates have done their job; do not let them pile up.
+    try {
+      rmSync(join(app.getPath("temp"), "life-hub-update"), { recursive: true, force: true });
+    } catch {}
     // If Life Hub was killed last time while the taskbar was hidden, put it back first.
-    kvSet(db, "backdrop", "0");
     if (kvGet(db, "taskbarHidden") === "1") void windowsDo("show").then(() => { if (!taskbarHidden) kvSet(db, "taskbarHidden", "0"); }).catch(() => {});
     createWindow();
+    // Backdrop mode comes back only if it was confirmed as working in an earlier session.
+    if (kvGet(db, "backdrop") === "1") mainWindow!.webContents.once("did-finish-load", () => void setBackdrop(true).then(confirmBackdrop));
     createTray();
     registerHotkeys();
     applyLoginItem();

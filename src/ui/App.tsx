@@ -19,8 +19,25 @@ const TAB_LABEL: Record<Tab, string> = { home: "Home", memory: "Memory", files: 
 /** What the Memory tab is showing. */
 type MemoryPage = { name: "list" } | { name: "project"; id: number } | { name: "tidy" };
 
+/** Shown while backdrop mode is on trial: keep it, or it switches itself off. */
+function BackdropTrial({ endsAt, onSettings }: { endsAt: number; onSettings: (s: Settings) => void }) {
+  const [left, setLeft] = useState(() => Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+  useEffect(() => {
+    const t = setInterval(() => setLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000))), 250);
+    return () => clearInterval(t);
+  }, [endsAt]);
+  return (
+    <div className="backdrop-trial" role="alertdialog" aria-label="Keep backdrop mode?">
+      <div><b>Backdrop mode is on.</b> Is Life Hub working normally? It switches itself off in {left} s unless you keep it. (Ctrl+Alt+Shift+B also turns it off, any time.)</div>
+      <button className="primary" onClick={async () => onSettings(await api.backdropConfirm())}>Keep backdrop mode</button>
+      <button className="ghost outlined" onClick={async () => onSettings(await api.backdropSet(false))}>Turn it off</button>
+    </div>
+  );
+}
+
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  useEffect(() => window.lifehub.on("backdrop:changed", (next: Settings) => setSettings(next)), []);
   const [showSettings, setShowSettingsAt] = useState<false | "main" | "calendar">(false);
   const setShowSettings = (open: boolean) => setShowSettingsAt(open ? "main" : false);
   const [tab, setTab] = useState<Tab>("home");
@@ -131,6 +148,7 @@ export function App() {
   return (
     <div className="app">
       <Reader />
+      {settings?.backdrop && settings.backdropTrialEnds && <BackdropTrial endsAt={settings.backdropTrialEnds} onSettings={setSettings} />}
       <header className="topbar">
         <div className="brand">
           <svg aria-hidden="true" width="24" height="24" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11" fill="none" stroke="currentColor" strokeWidth="2.5" /><circle cx="13" cy="13" r="4.5" fill="currentColor" /></svg>

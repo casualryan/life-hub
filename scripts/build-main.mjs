@@ -8,6 +8,6 @@ await build({
   platform: "node",
   format: "cjs",
   target: "node22",
-  external: ["electron"],
+  external: ["electron", "koffi"], // koffi carries a native library, so it is loaded from node_modules at run time
   sourcemap: true,
 });

@@ -30,7 +30,7 @@ declare global {
   interface Window {
     lifehub: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: true; value: any } | { ok: false; error: string }>;
-      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state", listener: (...args: any[]) => void): () => void;
+      on(event: "data:changed" | "capture:shown" | "update:progress" | "reminder" | "focus:changed" | "focus:done" | "staff:changed" | "staff:open" | "reader:state" | "backdrop:changed", listener: (...args: any[]) => void): () => void;
     };
   }
 }
@@ -102,6 +102,8 @@ export const api = {
   newsAddTopic: (subject: string) => call<Feed[]>("news:addTopic", subject),
   readerOpen: (url: string) => call<void>("reader:open", url),
   readerBounds: (rect: { x: number; y: number; width: number; height: number }) => call<void>("reader:bounds", rect),
+  backdropSet: (on: boolean) => call<Settings>("backdrop:set", on),
+  backdropConfirm: () => call<Settings>("backdrop:confirm"),
   backdropRestore: () => call<Settings>("backdrop:restore"),
   readerDo: (what: "back" | "forward" | "reload" | "external" | "close") => call<void>("reader:" + what),
   newsRemoveFeed: (url: string) => call<Feed[]>("news:removeFeed", url),

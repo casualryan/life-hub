@@ -23,6 +23,15 @@ jobs:
         shell: bash
         run: npm version "0.1.${{ github.run_number }}" --no-git-tag-version
       - run: npm run dist
+      - name: Backdrop self-test (the packaged app, on real Windows)
+        shell: bash
+        run: |
+          export LIFEHUB_SELFTEST="$(cygpath -w "$RUNNER_TEMP/selftest.json")"
+          export LIFEHUB_DATA_DIR="$(cygpath -w "$RUNNER_TEMP/lifehub-selftest")"
+          "./release/win-unpacked/Life Hub.exe" || true
+          for i in $(seq 1 60); do [ -f "$RUNNER_TEMP/selftest.json" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/selftest.json"
+          node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(!r.ok){console.error('self-test failed');process.exit(1)}" "$RUNNER_TEMP/selftest.json"
       - name: Publish release
         shell: bash
         env:

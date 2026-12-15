@@ -15,6 +15,8 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [readerAdblock, setReaderAdblock] = useState(settings.readerAdblock);
   const [readerDark, setReaderDark] = useState(settings.readerDark);
   const [backdropNote, setBackdropNote] = useState<string | null>(null);
+  const [backdrop, setBackdrop] = useState(settings.backdrop);
+  useEffect(() => setBackdrop(settings.backdrop), [settings.backdrop]); // it can switch itself off
   const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
   const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
   const [overlayNote, setOverlayNote] = useState<{ ok: boolean; text: string } | null>(settings.hotkeyProblem ? { ok: false, text: settings.hotkeyProblem } : null);
@@ -238,6 +240,12 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
               <input type="checkbox" checked={classicFullscreen} onChange={(e) => { setClassicFullscreen(e.target.checked); void saveOverlay({ classicFullscreen: e.target.checked }); }} />
               Use classic full screen (turn this on if the Windows taskbar shows over Life Hub; it can flicker when Life Hub takes focus)
             </label>
+            <label className="check">
+              <input type="checkbox" checked={backdrop} onChange={async (e) => { setBackdropNote(null); setBackdrop(e.target.checked); onSaved(await api.backdropSet(e.target.checked)); }} />
+              Backdrop mode: hide the Windows taskbar on the main screen and keep Life Hub behind other windows
+            </label>
+            <p className="hint">Turning it on starts a 20-second trial that switches itself off unless you press Keep. Ctrl+Alt+Shift+B turns it off from anywhere.</p>
+            {settings.backdropProblem && <div className="error" role="alert">{settings.backdropProblem}</div>}
             <div className="row wrap">
               <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdropNote("Done. The Windows taskbar has been told to show itself."); }} title="Use this if the Windows taskbar on your main screen has gone missing">Bring back the Windows taskbar</button>
               {backdropNote && <span className="note" role="status">{backdropNote}</span>}
