@@ -1,7 +1,9 @@
 // The list of programs with an open window, for the apps strip. Windows only.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 export interface OpenApp {
+  /** The window's own number in Windows. 0 when only the program is known (the older, one-window-per-program way). */
+  hwnd: number;
   pid: number;
   /** Program name, e.g. "chrome". */
   name: string;
@@ -42,7 +44,8 @@ export function parseWindowList(json: string, ownPids: number[] = []): OpenApp[]
     const title = String(r?.title ?? "").trim();
     if (!Number.isInteger(pid) || pid <= 0 || !name || !title) continue;
     if (ownPids.includes(pid) || HIDDEN.has(name.toLowerCase()) || /^rzmonitor/i.test(title)) continue; // helper windows, not programs
-    apps.push({ pid, name, title, path: typeof r.path === "string" && r.path ? r.path : null });
+    const hwnd = Number.isSafeInteger(r?.hwnd) && r.hwnd > 0 ? r.hwnd : 0;
+    apps.push({ hwnd, pid, name, title, path: typeof r.path === "string" && r.path ? r.path : null });
   }
   return apps.sort((a, b) => a.name.localeCompare(b.name) || a.title.localeCompare(b.title));
 }
@@ -68,4 +71,242 @@ export async function activateApp(pid: number, run: Runner = powershell): Promis
   } catch {
     throw new Error("That program's window is no longer open.");
   }
+}
+
+// ---- every window, not one per program -------------------------------------------
+// Windows' process list knows one "main window" per program, so two browser windows showed
+// as one. This asks Windows for the windows themselves, using the same rules as its own
+// taskbar. A small PowerShell helper stays running and answers requests line by line, so
+// the list is cheap to refresh.
+
+/** C# for the helper. Kept to old-compiler syntax (Windows PowerShell 5.1). */
+const WINDOWS_CSHARP = String.raw`
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+namespace LifeHub {
+  public static class Wins {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder s, ref uint size);
+
+    static StringBuilder found;
+
+    static string Clean(string s) { return s.Replace("\t", " ").Replace("\r", " ").Replace("\n", " "); }
+
+    static string PathOf(uint pid) {
+      IntPtr p = OpenProcess(0x1000, false, pid);
+      if (p == IntPtr.Zero) return "";
+      try {
+        StringBuilder sb = new StringBuilder(1024);
+        uint size = 1024;
+        return QueryFullProcessImageName(p, 0, sb, ref size) ? sb.ToString() : "";
+      } finally { CloseHandle(p); }
+    }
+
+    static bool Each(IntPtr h, IntPtr l) {
+      if (!IsWindowVisible(h)) return true;
+      int ex = GetWindowLong(h, -20);
+      bool tool = (ex & 0x80) != 0, appWindow = (ex & 0x40000) != 0;
+      if (tool) return true;
+      if (GetWindow(h, 4) != IntPtr.Zero && !appWindow) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      StringBuilder title = new StringBuilder(512);
+      if (GetWindowText(h, title, 512) == 0) return true;
+      StringBuilder cls = new StringBuilder(256);
+      GetClassName(h, cls, 256);
+      string c = cls.ToString();
+      if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return true;
+      uint pid;
+      GetWindowThreadProcessId(h, out pid);
+      found.Append(h.ToInt64()).Append('\t').Append(pid).Append('\t').Append(IsIconic(h) ? 1 : 0).Append('\t').Append(Clean(PathOf(pid))).Append('\t').Append(Clean(title.ToString())).Append('\n');
+      return true;
+    }
+
+    public static string List() {
+      found = new StringBuilder();
+      EnumWindows(new EnumProc(Each), IntPtr.Zero);
+      return found.ToString();
+    }
+
+    public static string Activate(long handle) {
+      IntPtr h = new IntPtr(handle);
+      if (!IsWindow(h)) return "gone";
+      if (IsIconic(h)) ShowWindowAsync(h, 9);
+      return SetForegroundWindow(h) ? "ok" : "denied";
+    }
+  }
+}`;
+
+/** The helper's program: compile once, then answer "list" and "activate <number>" until its input closes. */
+export const HELPER_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  `Add-Type -TypeDefinition @'${WINDOWS_CSHARP}
+'@`,
+  "[Console]::Out.WriteLine('ready')",
+  "while ($true) {",
+  "  $line = [Console]::In.ReadLine()",
+  "  if ($null -eq $line) { break }",
+  "  try {",
+  "    if ($line -eq 'list') { [Console]::Out.Write([LifeHub.Wins]::List()) }",
+  "    elseif ($line -match '^activate (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::Activate([long]$Matches[1])) }",
+  "    else { [Console]::Out.WriteLine('error unknown request') }",
+  "  } catch { [Console]::Out.WriteLine('error ' + ($_.Exception.Message -replace '\\s+', ' ')) }",
+  "  [Console]::Out.WriteLine('<<end>>')",
+  "}",
+].join("\n");
+
+/** Turns the helper's lines into the list for the strip. */
+export function parseHelperList(lines: string[], ownPids: number[] = []): OpenApp[] {
+  const apps: OpenApp[] = [];
+  for (const line of lines) {
+    const [hwnd, pid, , path, ...rest] = line.split("\t");
+    const title = rest.join(" ").trim();
+    const h = Number(hwnd);
+    const p = Number(pid);
+    if (!Number.isSafeInteger(h) || h <= 0 || !Number.isInteger(p) || p <= 0 || !title) continue;
+    const name = (path ? path.split(/[\\/]/).pop()! : "").replace(/\.exe$/i, "") || "program";
+    // Store apps (Calculator, Settings...) all live inside one host program; call them by their title.
+    const shown = name.toLowerCase() === "applicationframehost" ? title : name;
+    if (ownPids.includes(p) || (HIDDEN.has(name.toLowerCase()) && name.toLowerCase() !== "applicationframehost") || /^rzmonitor/i.test(title)) continue;
+    apps.push({ hwnd: h, pid: p, name: shown, title, path: path && name.toLowerCase() !== "applicationframehost" ? path : null });
+  }
+  return apps.sort((a, b) => a.name.localeCompare(b.name) || a.title.localeCompare(b.title));
+}
+
+export interface HelperProcess {
+  write(line: string): void;
+  onLine(fn: (line: string) => void): void;
+  onExit(fn: () => void): void;
+  kill(): void;
+}
+
+/** Starts the real helper on Windows. */
+export function startPowershellHelper(exe = "powershell.exe"): HelperProcess {
+  // -EncodedCommand carries the script intact; the script then reads requests from its input.
+  const child = spawn(exe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(HELPER_SCRIPT, "utf16le").toString("base64")], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  let buffer = "";
+  const listeners: ((line: string) => void)[] = [];
+  child.stdout!.setEncoding("utf8");
+  child.stdout!.on("data", (chunk: string) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, at).replace(/\r$/, "");
+      buffer = buffer.slice(at + 1);
+      for (const fn of listeners) fn(line);
+    }
+  });
+  child.stdin!.on("error", () => {});
+  return {
+    write: (line) => void child.stdin!.write(line + "\n"),
+    onLine: (fn) => void listeners.push(fn),
+    onExit: (fn) => { child.on("exit", fn); child.on("error", fn); },
+    kill: () => child.kill(),
+  };
+}
+
+/** Talks to the helper: one request at a time, restarting it if it dies, giving up after repeated failures. */
+export class WindowLister {
+  private proc: HelperProcess | null = null;
+  private ready: Promise<void> | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private current: { lines: string[]; done: (lines: string[]) => void; fail: (e: Error) => void } | null = null;
+  private failures = 0;
+
+  constructor(private start: () => HelperProcess = startPowershellHelper, private timeoutMs = 20_000) {}
+
+  /** False once the helper has failed too often; callers then use the older way. */
+  get usable(): boolean {
+    return this.failures < 3;
+  }
+
+  private boot(): Promise<void> {
+    if (this.ready) return this.ready;
+    return (this.ready = new Promise<void>((resolve, reject) => {
+      let started = false;
+      const proc = (this.proc = this.start());
+      const timer = setTimeout(() => { if (!started) { reject(new Error("The window helper did not start.")); proc.kill(); } }, this.timeoutMs);
+      proc.onLine((line) => {
+        if (!started) {
+          if (line.trim() === "ready") { started = true; clearTimeout(timer); resolve(); }
+          return;
+        }
+        if (!this.current) return;
+        if (line === "<<end>>") { const c = this.current; this.current = null; c.done(c.lines); }
+        else this.current.lines.push(line);
+      });
+      proc.onExit(() => {
+        clearTimeout(timer);
+        if (this.proc === proc) { this.proc = null; this.ready = null; }
+        if (!started) reject(new Error("The window helper could not start."));
+        const c = this.current;
+        this.current = null;
+        c?.fail(new Error("The window helper stopped."));
+      });
+    }));
+  }
+
+  private ask(request: string): Promise<string[]> {
+    const run = async () => {
+      try {
+        await this.boot();
+        const lines = await new Promise<string[]>((done, fail) => {
+          const timer = setTimeout(() => { this.current = null; this.proc?.kill(); fail(new Error("The window helper did not answer.")); }, this.timeoutMs);
+          this.current = { lines: [], done: (l) => { clearTimeout(timer); done(l); }, fail: (e) => { clearTimeout(timer); fail(e); } };
+          this.proc!.write(request);
+        });
+        if (lines[0]?.startsWith("error ")) throw new Error(lines[0].slice(6));
+        this.failures = 0;
+        return lines;
+      } catch (e) {
+        this.failures++;
+        throw e;
+      }
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  async list(ownPids: number[]): Promise<OpenApp[]> {
+    return parseHelperList(await this.ask("list"), ownPids);
+  }
+
+  /** "ok", "gone" (the window closed) or "denied" (Windows refused to switch). */
+  async activate(hwnd: number): Promise<string> {
+    if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error("Unknown window.");
+    return (await this.ask(`activate ${hwnd}`))[0] ?? "gone";
+  }
+
+  stop(): void {
+    this.proc?.kill();
+    this.proc = null;
+    this.ready = null;
+  }
+}
+
+/** A one-off script that brings one window to the front; used when the helper is refused. */
+export function activateWindowScript(hwnd: number): string {
+  if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error("Unknown window.");
+  return (
+    'Add-Type -Namespace LH -Name Win -MemberDefinition \'[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); ' +
+    '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);\'; ' +
+    `$h = [IntPtr]::new(${hwnd}); if (-not [LH.Win]::IsWindow($h)) { throw 'no window' }; ` +
+    "if ([LH.Win]::IsIconic($h)) { [void][LH.Win]::ShowWindowAsync($h, 9) }; [void][LH.Win]::SetForegroundWindow($h)"
+  );
 }

@@ -132,6 +132,8 @@ export interface Settings {
   version: string;
   /** Open Life Hub when Windows starts. */
   startWithWindows: boolean;
+  /** The strip of open programs shows icons only, grouped per program. */
+  stripIcons: boolean;
   /** Keyboard shortcut that shows or hides Life Hub from anywhere. Empty = off. */
   toggleHotkey: string;
   /** Keyboard shortcut that opens the quick-capture box from anywhere. Empty = off. */

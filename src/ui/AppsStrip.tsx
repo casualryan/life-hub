@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type OpenAppInfo } from "./api.ts";
 
-/** A slim bar of the programs that are open in Windows; click one to switch to it. */
-export function AppsStrip() {
+const keyOf = (a: OpenAppInfo) => (a.hwnd ? `w${a.hwnd}` : `p${a.pid}`);
+
+/** A slim bar of the windows that are open in Windows; click one to switch to it. */
+export function AppsStrip({ iconsOnly }: { iconsOnly: boolean }) {
   const [apps, setApps] = useState<OpenAppInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const bar = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let stop = false;
@@ -20,25 +24,71 @@ export function AppsStrip() {
       clearInterval(t);
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [iconsOnly]);
+  useEffect(() => {
+    if (!openGroup) return;
+    const away = (e: MouseEvent) => { if (!bar.current?.contains(e.target as Node)) setOpenGroup(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpenGroup(null); };
+    window.addEventListener("mousedown", away);
+    window.addEventListener("keydown", esc);
+    return () => { window.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
+  }, [openGroup]);
 
   if (!apps?.length) return null;
   const go = async (a: OpenAppInfo) => {
     setError(null);
+    setOpenGroup(null);
     try {
-      await api.appsActivate(a.pid);
+      await api.appsActivate({ hwnd: a.hwnd, pid: a.pid });
     } catch (e) {
       setError((e as Error).message);
       setApps(await api.appsList());
     }
   };
+  const icon = (a: OpenAppInfo, size: number) => (a.icon ? <img src={a.icon} alt="" width={size} height={size} /> : <span className="strip-dot" style={{ width: size, height: size, fontSize: size * 0.6 }} aria-hidden="true">{a.name[0]?.toUpperCase()}</span>);
+
+  if (iconsOnly) {
+    // One icon per program. With several windows, the icon opens a short list to pick from.
+    const groups = new Map<string, OpenAppInfo[]>();
+    for (const a of apps) {
+      const k = (a.path ?? a.name).toLowerCase();
+      groups.set(k, [...(groups.get(k) ?? []), a]);
+    }
+    return (
+      <nav className="apps-strip icons" aria-label="Open programs" ref={bar}>
+        <div className="strip-items">
+          {[...groups].map(([k, wins]) => (
+            <div key={k} className="strip-group">
+              <button
+                className={"strip-icon" + (openGroup === k ? " on" : "")}
+                title={wins.length === 1 ? wins[0].title : `${wins[0].name}: ${wins.length} windows`}
+                aria-label={wins.length === 1 ? wins[0].title : `${wins[0].name}: ${wins.length} windows`}
+                aria-haspopup={wins.length > 1 ? "menu" : undefined}
+                aria-expanded={wins.length > 1 ? openGroup === k : undefined}
+                onClick={() => (wins.length === 1 ? go(wins[0]) : setOpenGroup(openGroup === k ? null : k))}
+              >
+                {icon(wins[0], 28)}
+                {wins.length > 1 && <span className="strip-count" aria-hidden="true">{wins.length}</span>}
+              </button>
+              {openGroup === k && (
+                <div className="strip-menu" role="menu" aria-label={`${wins[0].name} windows`}>
+                  {wins.map((w) => <button key={keyOf(w)} role="menuitem" className="strip-menu-item" onClick={() => go(w)}>{w.title}</button>)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {error && <span className="strip-error" role="alert">{error}</span>}
+      </nav>
+    );
+  }
   return (
-    <nav className="apps-strip" aria-label="Open programs">
+    <nav className="apps-strip" aria-label="Open programs" ref={bar}>
       <span className="strip-label">Open</span>
       <div className="strip-items">
         {apps.map((a) => (
-          <button key={a.pid} className="strip-app" title={a.title} onClick={() => go(a)}>
-            {a.icon ? <img src={a.icon} alt="" width="16" height="16" /> : <span className="strip-dot" aria-hidden="true">{a.name[0]?.toUpperCase()}</span>}
+          <button key={keyOf(a)} className="strip-app" title={a.title} onClick={() => go(a)}>
+            {icon(a, 16)}
             <span className="strip-title">{a.title}</span>
           </button>
         ))}

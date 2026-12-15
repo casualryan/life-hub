@@ -14,7 +14,7 @@ import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, transcribe } from "../core/llm.ts";
-import { activateApp, listOpenApps, parseWindowList } from "../core/apps.ts";
+import { activateApp, activateWindowScript, listOpenApps, parseWindowList, powershell, WindowLister, type OpenApp } from "../core/apps.ts";
 import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
@@ -98,6 +98,7 @@ function getSettings(): Settings {
     dictationModel: c.dictationModel,
     version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
+    stripIcons: kvGet(db, "stripIcons") === "1",
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
     captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
     hotkeyProblem,
@@ -611,6 +612,7 @@ const handlers: Record<string, Handler> = {
     if (typeof s.apiKey === "string" && s.apiKey.trim()) writeApiKey(s.apiKey.trim());
     if (typeof s.toggleHotkey === "string") kvSet(db, "toggleHotkey", s.toggleHotkey.trim());
     if (typeof s.captureHotkey === "string") kvSet(db, "captureHotkey", s.captureHotkey.trim());
+    if (typeof s.stripIcons === "boolean") kvSet(db, "stripIcons", s.stripIcons ? "1" : "0");
     if (typeof s.startWithWindows === "boolean") {
       kvSet(db, "startWithWindows", s.startWithWindows ? "1" : "0");
       applyLoginItem();
@@ -632,16 +634,44 @@ const handlers: Record<string, Handler> = {
   "apps:list": async () => {
     const fake = process.env.LIFEHUB_FAKE_APPS; // the automated test's stand-in for Windows
     if (!fake && process.platform !== "win32") return [];
-    const apps = fake ? parseWindowList(fake, [process.pid]) : await listOpenApps([process.pid]);
-    return Promise.all(apps.map(async (a) => ({ ...a, icon: await iconFor(a.path) })));
+    let apps: OpenApp[];
+    if (fake) apps = parseWindowList(fake, [process.pid]);
+    else {
+      // Every window, by asking Windows for the windows themselves. If that helper cannot run
+      // on this PC, fall back to the older list (one window per program) so the strip never vanishes.
+      try {
+        if (!windowLister.usable) throw new Error("helper unavailable");
+        apps = await windowLister.list([process.pid]);
+      } catch {
+        apps = await listOpenApps([process.pid]);
+      }
+    }
+    const big = kvGet(db, "stripIcons") === "1";
+    return Promise.all(apps.map(async (a) => ({ ...a, icon: await iconFor(a.path, big) })));
   },
-  "apps:activate": async (pid: number) => {
+  "apps:activate": async (target: { hwnd?: number; pid?: number }) => {
+    const hwnd = Number(target?.hwnd) || 0;
+    const pid = Number(target?.pid) || 0;
     if (process.env.LIFEHUB_FAKE_APPS) {
-      if (Number(pid) === 4242) throw new Error("That program's window is no longer open.");
+      if (pid === 4242) throw new Error("That program's window is no longer open.");
+      activatedInTest.push(hwnd || pid);
       return;
     }
     if (process.platform !== "win32") throw new Error("Switching programs works on Windows only.");
-    await activateApp(Number(pid));
+    if (!hwnd) return activateApp(pid);
+    let answer = "denied";
+    try {
+      if (windowLister.usable) answer = await windowLister.activate(hwnd);
+    } catch {}
+    if (answer === "gone") throw new Error("That window is no longer open.");
+    if (answer !== "ok") {
+      // Windows only lets a freshly started program take the foreground, so try once more that way.
+      try {
+        await powershell(activateWindowScript(hwnd));
+      } catch {
+        throw new Error("That window is no longer open.");
+      }
+    }
   },
   "focus:state": () => focusState(),
   "focus:saveProject": (input) => {
@@ -830,17 +860,22 @@ for (const [channel, fn] of Object.entries(handlers)) {
 // ---- window -----------------------------------------------------------------
 
 const icons = new Map<string, string | null>();
-async function iconFor(path: string | null): Promise<string | null> {
+async function iconFor(path: string | null, big = false): Promise<string | null> {
   if (!path) return null;
-  if (!icons.has(path)) {
+  const key = (big ? "big:" : "") + path;
+  if (!icons.has(key)) {
     try {
-      icons.set(path, (await app.getFileIcon(path, { size: "small" })).toDataURL());
+      icons.set(key, (await app.getFileIcon(path, { size: big ? "normal" : "small" })).toDataURL());
     } catch {
-      icons.set(path, null);
+      icons.set(key, null);
     }
   }
-  return icons.get(path) ?? null;
+  return icons.get(key) ?? null;
 }
+const windowLister = new WindowLister();
+/** What the automated test "switched to". */
+const activatedInTest: number[] = [];
+(globalThis as any).lifehubActivated = activatedInTest;
 
 let lastUpdate: UpdateInfo | null = null;
 function updateSource(): UpdateSource {
@@ -972,6 +1007,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("will-quit", () => globalShortcut.unregisterAll());
   app.on("before-quit", () => {
     if (focusRun && !focusRun.ending) focus.endSession(focusRun.session.id, false);
+    windowLister.stop();
   });
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
-import { activateApp, activateScript, listOpenApps, parseWindowList } from "../src/core/apps.ts";
+import { activateApp, activateScript, activateWindowScript, HELPER_SCRIPT, listOpenApps, parseHelperList, parseWindowList, WindowLister } from "../src/core/apps.ts";
 import { transcribe } from "../src/core/llm.ts";
 import { Tasks } from "../src/core/tasks.ts";
 import { appLabel, cleanMinutes, Focus, planFocusWindows } from "../src/core/focus.ts";
@@ -1053,7 +1053,7 @@ describe("updates", () => {
 describe("apps strip", () => {
   it("reads the window list in every shape PowerShell produces", () => {
     const one = JSON.stringify({ pid: 12, name: "notepad", title: "a.txt - Notepad", path: "C:\\Windows\\notepad.exe" });
-    expect(parseWindowList(one)).toEqual([{ pid: 12, name: "notepad", title: "a.txt - Notepad", path: "C:\\Windows\\notepad.exe" }]);
+    expect(parseWindowList(one)).toEqual([{ hwnd: 0, pid: 12, name: "notepad", title: "a.txt - Notepad", path: "C:\\Windows\\notepad.exe" }]);
     const many = JSON.stringify([
       { pid: 30, name: "chrome", title: "Inbox", path: null },
       { pid: 12, name: "Code", title: "life-hub", path: "" },
@@ -1077,6 +1077,94 @@ describe("apps strip", () => {
     expect(() => activateScript("3; Remove-Item C:" as any)).toThrow();
     expect(() => activateScript(-1)).toThrow();
     await expect(activateApp(3, async () => { throw new Error("gone"); })).rejects.toThrow("no longer open");
+  });
+});
+
+describe("apps strip: every window", () => {
+  const T = "\t";
+  it("lists each window, names Store apps by title, and hides helpers and itself", () => {
+    const lines = [
+      ["1001", "50", "0", "C:\\Program Files\\Opera\\opera.exe", "YouTube - Opera"].join(T),
+      ["1002", "50", "1", "C:\\Program Files\\Opera\\opera.exe", "Gmail - Opera"].join(T),
+      ["1003", "60", "0", "C:\\Windows\\System32\\ApplicationFrameHost.exe", "Calculator"].join(T),
+      ["1004", "70", "0", "C:\\Windows\\SystemApps\\TextInputHost.exe", "Windows Input Experience"].join(T),
+      ["1005", "99", "0", "C:\\LifeHub\\Life Hub.exe", "Life Hub"].join(T),
+      ["1006", "80", "0", "", "No path here"].join(T),
+      ["bad", "1", "0", "x", "y"].join(T),
+      ["1007", "81", "0", "C:\\a\\b.exe", ""].join(T),
+      "",
+    ];
+    expect(parseHelperList(lines, [99])).toEqual([
+      { hwnd: 1003, pid: 60, name: "Calculator", title: "Calculator", path: null },
+      { hwnd: 1002, pid: 50, name: "opera", title: "Gmail - Opera", path: "C:\\Program Files\\Opera\\opera.exe" },
+      { hwnd: 1001, pid: 50, name: "opera", title: "YouTube - Opera", path: "C:\\Program Files\\Opera\\opera.exe" },
+      { hwnd: 1006, pid: 80, name: "program", title: "No path here", path: null },
+    ]);
+  });
+
+  function fakeHelper(answer: (request: string) => string[] | null, opts: { ready?: boolean } = {}) {
+    const state = { started: 0, requests: [] as string[], killed: 0 };
+    const start = () => {
+      state.started++;
+      let onLine: (l: string) => void = () => {};
+      let onExit = () => {};
+      if (opts.ready !== false) setTimeout(() => onLine("ready"), 0);
+      else setTimeout(() => onExit(), 0);
+      return {
+        write: (line: string) => { state.requests.push(line); const out = answer(line); if (out === null) setTimeout(() => onExit(), 0); else setTimeout(() => { for (const l of [...out, "<<end>>"]) onLine(l); }, 0); },
+        onLine: (fn: (l: string) => void) => { onLine = fn; },
+        onExit: (fn: () => void) => { onExit = fn; },
+        kill: () => { state.killed++; },
+      };
+    };
+    return { state, start };
+  }
+
+  it("keeps one helper running and asks it one thing at a time", async () => {
+    const h = fakeHelper((r) => (r === "list" ? [["7", "3", "0", "C:\\x\\calc.exe", "Calculator"].join(T)] : r === "activate 7" ? ["ok"] : r === "activate 8" ? ["gone"] : ["denied"]));
+    const lister = new WindowLister(h.start, 500);
+    const [a, b, c] = await Promise.all([lister.list([]), lister.activate(7), lister.activate(8)]);
+    expect(a).toEqual([{ hwnd: 7, pid: 3, name: "calc", title: "Calculator", path: "C:\\x\\calc.exe" }]);
+    expect([b, c, await lister.activate(9)]).toEqual(["ok", "gone", "denied"]);
+    expect(h.state.started).toBe(1);
+    expect(h.state.requests).toEqual(["list", "activate 7", "activate 8", "activate 9"]);
+    await expect(lister.activate(-1)).rejects.toThrow("Unknown window");
+    await expect(lister.activate("7; calc" as any)).rejects.toThrow("Unknown window");
+    lister.stop();
+    expect(h.state.killed).toBe(1);
+  });
+
+  it("restarts a helper that died, reports its errors, and gives up after repeated failures", async () => {
+    let die = true;
+    const h = fakeHelper((r) => (die ? null : r === "list" ? [] : ["error boom"]));
+    const lister = new WindowLister(h.start, 500);
+    await expect(lister.list([])).rejects.toThrow("stopped");
+    die = false;
+    expect(await lister.list([])).toEqual([]);
+    expect(h.state.started).toBe(2);
+    expect(lister.usable).toBe(true);
+    for (let i = 0; i < 3; i++) await expect(lister.activate(5)).rejects.toThrow("boom");
+    expect(lister.usable).toBe(false);
+    const never = new WindowLister(fakeHelper(() => [], { ready: false }).start, 300);
+    await expect(never.list([])).rejects.toThrow("could not start");
+  });
+
+  it("builds the one-off switch command from nothing but a number", () => {
+    expect(activateWindowScript(1234)).toContain("[IntPtr]::new(1234)");
+    expect(() => activateWindowScript("1; calc" as any)).toThrow();
+    expect(HELPER_SCRIPT).toContain("EnumWindows");
+    expect(HELPER_SCRIPT).not.toMatch(/\$"|=>|\?\./); // nothing newer than Windows' built-in compiler understands
+  });
+
+  // On Windows (the build machine, and your PC) the real helper is started and asked for real.
+  it.runIf(process.platform === "win32")("works with the real Windows PowerShell", async () => {
+    const lister = new WindowLister(undefined, 60_000);
+    const list = await lister.list([]);
+    expect(Array.isArray(list)).toBe(true);
+    for (const w of list) expect(w.hwnd > 0 && w.title.length > 0).toBe(true);
+    expect(await lister.activate(999_999_999)).toBe("gone");
+    expect(lister.usable).toBe(true);
+    lister.stop();
   });
 });
 

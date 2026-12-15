@@ -12,9 +12,7 @@ Things asked for and not built yet, in the order they came up. Each is to be dis
 ## For later discussion (asked 15 December 2026)
 
 - **Games inside Life Hub**, such as chess and minesweeper.
-- **Replacing the Windows taskbar with Life Hub.**
-- **Option: Life Hub's taskbar condenses into icons.**
-- **Taskbar shows every window.** Today the strip shows only one window per program: with two Opera windows open, only one can be clicked.
+- **Life Hub as the backdrop of the main screen**: covering the Windows taskbar and staying just behind other windows (clarified 15 December; a full taskbar replacement is not needed).
 - **Right-click menus** inside Life Hub.
 
 ## Smaller gaps

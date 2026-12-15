@@ -30,6 +30,8 @@ const FAKE_APPS = JSON.stringify([
   { pid: 1001, name: "chrome", title: "Inbox - Google Chrome", path: null },
   { pid: 4242, name: "notepad", title: "notes.txt - Notepad", path: null },
   { pid: 7, name: "TextInputHost", title: "Windows Input Experience", path: null },
+  { hwnd: 501, pid: 2000, name: "opera", title: "YouTube - Opera", path: null },
+  { hwnd: 502, pid: 2000, name: "opera", title: "Gmail - Opera", path: null },
 ]);
 const robotKeys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "key.json");
@@ -528,11 +530,27 @@ await box.fill("");
 // Apps strip: shows what is open (minus Windows' own background windows) and switches on click.
 const strip = page.getByRole("navigation", { name: "Open programs" });
 await strip.getByRole("button", { name: "Inbox - Google Chrome" }).click();
-assert.equal(await strip.getByRole("button").count(), 2);
+assert.equal(await strip.getByRole("button").count(), 4); // both Opera windows are there
 assert.equal(await strip.getByRole("alert").count(), 0);
 await strip.getByRole("button", { name: "notes.txt - Notepad" }).click();
 await strip.getByRole("alert").filter({ hasText: "no longer open" }).waitFor();
 await shot("16-strip.png");
+// Icons only: one icon per program; a program with two windows offers both.
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByLabel(/Show open programs as icons only/).check();
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
+await strip.getByRole("button", { name: "Inbox - Google Chrome" }).waitFor();
+assert.equal(await strip.getByRole("button").count(), 3);
+assert.equal(await strip.locator(".strip-title").count(), 0);
+await strip.getByRole("button", { name: "opera: 2 windows" }).click();
+await strip.getByRole("menuitem", { name: "YouTube - Opera" }).waitFor();
+await shot("29-strip-icons.png");
+await strip.getByRole("menuitem", { name: "Gmail - Opera" }).click();
+await strip.getByRole("menu").waitFor({ state: "detached" });
+assert.equal((await app.evaluate(() => globalThis.lifehubActivated)).at(-1), 502, "the chosen window, not just the program");
+await strip.getByRole("button", { name: "opera: 2 windows" }).click();
+await page.keyboard.press("Escape");
+await strip.getByRole("menu").waitFor({ state: "detached" });
 
 // Overlay: shortcuts are saved, quick capture reaches Petunia and the main window updates by itself.
 await page.getByRole("button", { name: "Settings" }).click();

@@ -531,3 +531,15 @@ body.focus-body { background: #05070f; overflow: hidden; }
 .reader-title b { color: var(--text); }
 .reader-problem { margin: 10px; }
 .reader-frame { flex: 1; min-height: 0; background: #fff; }
+
+/* ---- apps strip: icons only ---- */
+.apps-strip.icons { padding: 5px 16px; }
+.apps-strip.icons .strip-items { overflow: visible; flex-wrap: wrap; gap: 4px; }
+.strip-group { position: relative; }
+.strip-icon { position: relative; display: grid; place-items: center; width: 42px; height: 40px; border-radius: 10px; border: 1px solid transparent; }
+.strip-icon:hover, .strip-icon.on { background: rgba(255, 255, 255, 0.1); border-color: var(--line); }
+.strip-icon .strip-dot { border-radius: 7px; }
+.strip-count { position: absolute; right: 1px; bottom: 1px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 10.5px; font-weight: 700; line-height: 15px; text-align: center; }
+.strip-menu { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30; min-width: 240px; max-width: 420px; padding: 5px; background: #121a30; border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); }
+.strip-menu-item { display: block; width: 100%; padding: 8px 11px; border-radius: 8px; text-align: left; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-menu-item:hover { background: rgba(255, 255, 255, 0.1); }

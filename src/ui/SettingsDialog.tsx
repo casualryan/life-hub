@@ -10,6 +10,7 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [embeddingModel, setEmbeddingModel] = useState(settings.embeddingModel);
   const [dictationModel, setDictationModel] = useState(settings.dictationModel);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
+  const [stripIcons, setStripIcons] = useState(settings.stripIcons);
   const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
   const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
   const [overlayNote, setOverlayNote] = useState<{ ok: boolean; text: string } | null>(settings.hotkeyProblem ? { ok: false, text: settings.hotkeyProblem } : null);
@@ -211,6 +212,10 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
             <label className="check">
               <input type="checkbox" checked={startWithWindows} onChange={(e) => { setStartWithWindows(e.target.checked); void saveOverlay({ startWithWindows: e.target.checked }); }} />
               Open Life Hub when Windows starts
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={stripIcons} onChange={(e) => { setStripIcons(e.target.checked); void saveOverlay({ stripIcons: e.target.checked }); }} />
+              Show open programs as icons only (one icon per program; click it to pick a window)
             </label>
             <label>Show or hide Life Hub
               <input value={toggleHotkey} onChange={(e) => setToggleHotkey(e.target.value)} placeholder="Off" />
