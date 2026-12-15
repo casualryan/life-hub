@@ -432,6 +432,27 @@ await page.locator(".msg.assistant").filter({ hasText: "The report is in: Resear
 await tab("Memory");
 await page.locator(".sidebar").getByRole("button", { name: /research/i }).click();
 
+// The Planner: a plan plus suggestions that are only added when ticked and confirmed.
+await tab("Staff");
+await page.getByRole("region", { name: "Planner" }).getByRole("button", { name: /Planner/ }).first().click();
+await page.getByLabel("What should the Planner plan?").fill("finishing chapter 8");
+await page.getByRole("region", { name: "Planner" }).getByRole("button", { name: "Ask the Planner" }).click();
+await reportView.getByRole("heading", { name: "Plan: finishing chapter 8" }).waitFor();
+const suggested = reportView.getByRole("region", { name: "Suggested by the Planner" });
+await suggested.getByText("Write chapter 8").waitFor();
+assert.equal(await suggested.getByRole("checkbox").count(), 3);
+await suggested.getByRole("checkbox").nth(2).uncheck(); // not the index cards
+await shot("34-planner.png");
+await suggested.getByRole("button", { name: "Add 2 to my tasks and calendar" }).click();
+await suggested.getByText("Added").first().waitFor();
+assert.equal(await suggested.getByText("Added", { exact: true }).count(), 2);
+await suggested.getByRole("button", { name: "Tick something to add" }).waitFor();
+await suggested.getByRole("checkbox").nth(2).check();
+await suggested.getByRole("button", { name: "Add 1 to my tasks" }).waitFor(); // the unticked one is still on offer
+await suggested.getByRole("checkbox").nth(2).uncheck();
+await page.getByRole("button", { name: "← All reports" }).click();
+assert.ok(JSON.stringify(mock.state).includes("Write chapter 8") && JSON.stringify(mock.state).includes("Outline chapter 8") && !JSON.stringify(mock.state).includes("index cards"), "the ticked suggestions went to Google Calendar, the unticked one did not");
+
 // Apps tab: installed programs, search, open, pin.
 await tab("Apps");
 const apps = page.locator(".apps");

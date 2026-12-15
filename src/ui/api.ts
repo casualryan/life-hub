@@ -11,8 +11,8 @@ export interface CalStatus { connected: boolean; mode: "service" | "signin" | nu
 import type { FocusProject, FocusSession } from "../core/focus.ts";
 export type { FocusProject, FocusSession };
 export interface FocusState { running: { project: string; endsAt: number; minutes: number; opened: string | null } | null; projects: FocusProject[]; recent: FocusSession[]; weekMinutes: number }
-import type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest } from "../core/staff.ts";
-export type { AdvisorSchedule, StaffId, StaffMember, StaffReport, StaffRequest };
+import type { AdvisorSchedule, Proposal, StaffId, StaffMember, StaffReport, StaffRequest } from "../core/staff.ts";
+export type { AdvisorSchedule, Proposal, StaffId, StaffMember, StaffReport, StaffRequest };
 export interface StaffState { members: StaffMember[]; reports: Omit<StaffReport, "content">[]; working: StaffId[]; unread: number; schedule: AdvisorSchedule; nextReview: string | null }
 import type { LayoutItem, WidgetInfo } from "../core/home.ts";
 import type { Place as WeatherPlace, Weather } from "../core/weather.ts";
@@ -118,6 +118,8 @@ export const api = {
   staff: () => call<StaffState>("staff:state"),
   staffRun: (id: StaffId, req: StaffRequest = {}) => call<number>("staff:run", id, req),
   staffReport: (id: number) => call<StaffReport | null>("staff:report", id),
+  staffProposals: (reportId: number) => call<Proposal[]>("staff:proposals", reportId),
+  staffAcceptProposals: (ids: number[]) => call<{ proposals: Proposal[]; problems: string[]; added: { summary: string; changeId: number | null }[] }>("staff:acceptProposals", ids),
   staffSaveReport: (id: number) => call<number>("staff:saveReport", id),
   programsList: (fresh = false) => call<ProgramsState>("programs:list", fresh),
   programsPin: (id: string, on: boolean) => call<ProgramsState>("programs:pin", id, on),

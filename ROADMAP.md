@@ -4,8 +4,7 @@ Things asked for and not built yet, in the order they came up. Each is to be dis
 
 ## Next, already agreed
 
-1. **Planner**: a member of staff for planning.
-2. **Clipboard history.**
+1. **Clipboard history** (only if wanted; Windows has a basic one on Win+V).
 
 ## For later discussion (asked 15 December 2026)
 

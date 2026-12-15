@@ -29,6 +29,7 @@ export function fakeChat(body) {
   if (last.role === "tool") {
     const data = JSON.parse(last.content);
     if (data.asked) return reply("");
+    if (data.proposed) return reply(`## The plan\n\n1. Outline chapter 8 on Saturday.\n2. Write for an hour on Sunday at 10.\n\n## Why this way\n\nShort sessions, first step soon. ${data.so_far} suggestions.`);
     if (data.error) return reply("Problem: " + data.error);
     if (data.entries) {
       const pdfs = data.entries.filter((e) => e.name.toLowerCase().endsWith(".pdf"));
@@ -62,6 +63,7 @@ export function fakeChat(body) {
     const week = JSON.parse(text.slice(text.indexOf("The week:") + 9));
     return reply(`## This week\n\n- You saved ${week.memories.new_this_week.length} new memories.\n- Focus time: ${week.focus.total_minutes} minutes.\n\n## For next week\n\n- Book one 45 minute focus session on the Fox novel.`);
   }
+  if (instructions.startsWith("You are the Planner")) return reply("", [...call("propose_task", { title: "Outline chapter 8", due: "2027-01-09" }), ...call("propose_event", { title: "Write chapter 8", start: "2027-01-10T10:00", end: "2027-01-10T11:00" }), ...call("propose_task", { title: "Buy index cards" })]);
   if (instructions.startsWith("You are the Editor")) {
     const path = /The piece to review is the file (.+?)(?: \(part ".*?"\))?\.\n/.exec(text + "\n")?.[1];
     return path ? reply("", call("read_file", { path })) : reply("## In short\n\nI could not tell which piece you meant.");
@@ -115,6 +117,7 @@ export function fakeChat(body) {
   const browsing = /browsing the folder (.+?)(?: and have selected .+?)?\. "This folder"/.exec(instructions)?.[1];
   const home = /The user's folders: .*?Home = (.+?)(?:;|\.\n|\.$)/m.exec(instructions)?.[1];
   if (/scrivener project/i.test(text) && home) return reply("", call("read_file", { path: home + (home.includes("\\") ? "\\" : "/") + ["Stories", "Rock Hero.scriv"].join(home.includes("\\") ? "\\" : "/") }));
+  if (/^plan /i.test(text)) return reply("", call("ask_staff", { staff: "planner", request: text.replace(/^plan /i, "") }));
   if (/^research /i.test(text)) return reply("", call("ask_staff", { staff: "researcher", request: text.replace(/^research /i, "") }));
   if (/how was my week/i.test(text)) return reply("", call("ask_staff", { staff: "advisor", request: "Review my week" }));
   const focusAsk = /focus (?:session )?on (?:the |my )?(.+?)(?: for (\d+) minutes?)?$/i.exec(text.trim());

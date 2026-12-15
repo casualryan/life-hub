@@ -2,10 +2,11 @@ import { Notification, session } from "electron";
 import { Tasks } from "../core/tasks.ts";
 import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../core/focus.ts";
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
-import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
+import { runPlannerTool, addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
 import { parseStartApps, ProgramShelf, scanStartMenu, START_APPS_SCRIPT, tidyPrograms, type Program } from "../core/programs.ts";
 import { isBehind, loadKoffi, pinToBack, type BackPin } from "../core/zorder.ts";
+import type { Action } from "../core/types.ts";
 import { AdBlock, COLLECT_DOM } from "../core/adblock.ts";
 import { app, BrowserWindow, WebContentsView, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
@@ -813,6 +814,26 @@ const handlers: Record<string, Handler> = {
       staffChanged();
     }
     return report;
+  },
+  "staff:proposals": (reportId: number) => staff.proposals(Number(reportId)),
+  // The user ticked suggestions from the Planner: Life Hub (not the Planner) adds them, each with an Undo.
+  "staff:acceptProposals": async (ids: number[]) => {
+    const problems: string[] = [];
+    const actions: Action[] = [];
+    let reportId = 0;
+    for (const id of Array.isArray(ids) ? ids.map(Number) : []) {
+      const p = staff.getProposal(id);
+      if (!p || p.status !== "pending") continue;
+      reportId = p.report_id;
+      try {
+        await runPlannerTool(p.kind === "task" ? "add_task" : "create_event", p.args, planner, changes, actions);
+        staff.markProposalAdded(p.id);
+      } catch (e) {
+        problems.push(`${p.title}: ${(e as Error).message.replace(/ Tell the user.*$/, "")}`);
+      }
+    }
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send("data:changed");
+    return { proposals: reportId ? staff.proposals(reportId) : [], problems, added: actions.map((a) => ({ summary: a.summary, changeId: a.changeId ?? null })) };
   },
   "staff:saveReport": async (id: number) => {
     const report = staff.getReport(Number(id));

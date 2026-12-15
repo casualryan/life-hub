@@ -12,8 +12,11 @@ import type { FilePlans } from "./fileops.ts";
 import { listFolder, searchFiles } from "./files.ts";
 import { readFileText, searchContents } from "./reader.ts";
 import { PROJECT_CATEGORY, type Item } from "./types.ts";
+import { parseWhen } from "./tasks.ts";
 
-export type StaffId = "advisor" | "editor" | "researcher";
+const stamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+export type StaffId = "advisor" | "editor" | "researcher" | "planner";
 
 export interface StaffMember {
   id: StaffId;
@@ -47,7 +50,27 @@ export const STAFF: StaffMember[] = [
     description: "Searches the web for a question or topic, reads what it finds and writes a short, sourced summary: what is known, what is disputed, and what it could not confirm.",
     scheduled: false,
   },
+  {
+    id: "planner",
+    name: "Planner",
+    role: "Turns a goal into a plan",
+    description: "Takes something you want to get done, looks at your calendar, tasks and projects, and lays out realistic steps. It suggests to-dos and calendar blocks, and you choose which ones to add.",
+    scheduled: false,
+  },
 ];
+
+/** Something the Planner suggests putting on the to-do list or the calendar. Nothing is added until the user says so. */
+export interface Proposal {
+  id: number;
+  report_id: number;
+  kind: "task" | "event";
+  title: string;
+  /** When, in words-ready form: a day (2026-12-20) or a local time (2026-12-20T10:00). */
+  when: string | null;
+  /** The arguments for add_task / create_event. */
+  args: Record<string, unknown>;
+  status: "pending" | "added";
+}
 
 export interface StaffReport {
   id: number;
@@ -192,6 +215,28 @@ const RESEARCHER_PROMPT = [
   "This is general information, not professional advice; for medical, legal or money questions say so in one sentence. Keep the report under about 500 words unless they asked for depth.",
 ].join("\n");
 
+const PLANNER_PROMPT = [
+  "You are the Planner. The user has something they want to get done or a stretch of time they want organised, and wants a realistic plan.",
+  ...SHARED_RULES,
+  "You are given today's date, their open tasks, what is on their calendar for the next two weeks and their projects. Use search_memory when the plan depends on their notes. Use list_events to look further ahead or to check a specific day.",
+  "Make the plan fit the life in front of you: work around existing events, do not stack a day that is already full, keep sessions short enough to actually happen (hobby time, not a job), and put the first step soon.",
+  "For every concrete step, also record it with propose_task (a to-do, with a due day if it has one) or propose_event (a block of time on the calendar, with start and end). At most 12. These are suggestions the user ticks and adds themselves: never say something was added, scheduled or booked.",
+  "Before proposing an event at a specific time, make sure nothing on the calendar clashes with it.",
+  "If the request is too vague to plan (no goal, or no sense of when), write the plan for the most likely reading and say in one line what you assumed.",
+  "Structure the report as:",
+  "## The plan - numbered steps in order, each with its day (and time, if it has one), one line each.",
+  "## Why this way - two or three sentences on the reasoning: the order, the pacing, what you worked around.",
+  "## Watch out for - one to three things most likely to knock the plan over, each with what to do about it. Leave out if there is nothing real to say.",
+  "Keep it under about 300 words. Do not repeat the proposals as a second list; the user sees them under the report.",
+].join("\n");
+
+const PLAN_TOOLS: ToolSpec[] = [
+  { name: "list_events", description: "List what is on the user's calendar between two local dates (2026-12-15) or times (2026-12-15T15:00).", parameters: { type: "object", properties: { from: { type: "string" }, to: { type: "string" } }, required: ["from", "to"] } },
+  { name: "propose_task", description: "Suggest a to-do for the user to add. Nothing is added until they choose to.", parameters: { type: "object", properties: { title: { type: "string" }, due: { type: "string", description: "A day (2026-12-15) or local time (2026-12-15T15:00), if it has a deadline." }, notes: { type: "string" } }, required: ["title"] } },
+  { name: "propose_event", description: "Suggest a block of time for the user to put on their calendar. Nothing is added until they choose to.", parameters: { type: "object", properties: { title: { type: "string" }, start: { type: "string", description: "Local time, 2026-12-15T15:00 (or a day for all-day)." }, end: { type: "string" }, description: { type: "string" } }, required: ["title", "start"] } },
+];
+const MAX_PROPOSALS = 12;
+
 const EDITOR_PROMPT = [
   "You are the Editor. The user writes for their own enjoyment (stories, chapters, ideas, notes) and has asked for your feedback.",
   ...SHARED_RULES,
@@ -220,6 +265,8 @@ const READ_TOOLS: ToolSpec[] = [
 
 export class Staff {
   private busy = new Set<StaffId>();
+  /** What the Planner has suggested so far in the run that is under way. */
+  private drafts: Omit<Proposal, "id" | "report_id" | "status">[] = [];
 
   constructor(private db: Db, private deps: StaffDeps) {
     db.exec(`CREATE TABLE IF NOT EXISTS staff_reports (
@@ -231,6 +278,15 @@ export class Staff {
       content TEXT NOT NULL,
       read INTEGER NOT NULL DEFAULT 0,
       scheduled INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.exec(`CREATE TABLE IF NOT EXISTS staff_proposals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_id INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      at TEXT,
+      args TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
     )`);
   }
 
@@ -251,7 +307,20 @@ export class Staff {
     this.db.prepare("UPDATE staff_reports SET read = 1 WHERE id = ?").run(id);
   }
 
+  /** What the Planner suggested alongside a report. */
+  proposals(reportId: number): Proposal[] {
+    return (this.db.prepare("SELECT * FROM staff_proposals WHERE report_id = ? ORDER BY id").all(reportId) as any[]).map((r) => ({ id: r.id, report_id: r.report_id, kind: r.kind, title: r.title, when: r.at, args: JSON.parse(r.args), status: r.status }));
+  }
+  getProposal(id: number): Proposal | null {
+    const r = this.db.prepare("SELECT * FROM staff_proposals WHERE id = ?").get(id) as any;
+    return r ? { id: r.id, report_id: r.report_id, kind: r.kind, title: r.title, when: r.at, args: JSON.parse(r.args), status: r.status } : null;
+  }
+  markProposalAdded(id: number): void {
+    this.db.prepare("UPDATE staff_proposals SET status = 'added' WHERE id = ?").run(id);
+  }
+
   removeReport(id: number): void {
+    this.db.prepare("DELETE FROM staff_proposals WHERE report_id = ?").run(id);
     this.db.prepare("DELETE FROM staff_reports WHERE id = ?").run(id);
   }
 
@@ -326,11 +395,16 @@ export class Staff {
     this.busy.add(id);
     try {
       const now = opts.now ?? new Date();
-      const job = id === "advisor" ? await this.advisorJob(req, now) : id === "researcher" ? this.researcherJob(req, now) : this.editorJob(req);
+      const job = id === "advisor" ? await this.advisorJob(req, now) : id === "researcher" ? this.researcherJob(req, now) : id === "planner" ? await this.plannerJob(req, now) : this.editorJob(req);
+      this.drafts = [];
       const content = await this.work(job.system, job.user, job.tools, id === "researcher");
+      const drafts = id === "planner" ? this.drafts : [];
+      this.drafts = [];
       const res = this.db
         .prepare("INSERT INTO staff_reports(created_at, staff, title, request, content, scheduled) VALUES(?, ?, ?, ?, ?, ?)")
         .run(now.toISOString(), id, job.title, job.request, content, opts.scheduled ? 1 : 0);
+      const add = this.db.prepare("INSERT INTO staff_proposals(report_id, kind, title, at, args) VALUES(?, ?, ?, ?, ?)");
+      for (const d of drafts) add.run(Number(res.lastInsertRowid), d.kind, d.title, d.when, JSON.stringify(d.args));
       return this.getReport(Number(res.lastInsertRowid))!;
     } finally {
       this.busy.delete(id);
@@ -346,6 +420,30 @@ export class Staff {
       system: ADVISOR_PROMPT,
       user: `Today is ${now.toDateString()}.${asked ? ` The user asked: "${asked}". Cover that within the review.` : ""}\n\nThe week:\n${JSON.stringify(digest)}`,
       tools: MEMORY_TOOLS,
+    };
+  }
+
+  private async plannerJob(req: StaffRequest, now: Date) {
+    const asked = (req.request ?? "").trim();
+    if (!asked) throw new Error("Tell the Planner what you want to plan.");
+    const { tasks, calendar, memory } = this.deps;
+    const open = (tasks?.list() ?? []).slice(0, 60).map((t) => ({ title: t.title, due: t.due ?? undefined, reminder: t.remind_at ?? undefined }));
+    let coming: unknown = "Google Calendar is not connected";
+    if (calendar?.connected) {
+      try {
+        coming = (await calendar.listEvents(now, new Date(now.getTime() + 14 * DAY))).slice(0, 80).map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay || undefined }));
+      } catch {
+        coming = "could not be read";
+      }
+    }
+    const projects = memory.listItems({ category: PROJECT_CATEGORY, limit: 40 }).map((p) => p.title);
+    const today = `${now.toLocaleDateString(undefined, { weekday: "long" })}, ${stamp(now)}`;
+    return {
+      title: `Plan: ${clip(asked, 70)}`,
+      request: asked,
+      system: PLANNER_PROMPT,
+      user: `Today is ${today}; the time is ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}.\n\nPlan this: ${asked}\n\nWhat is already there:\n${JSON.stringify({ open_tasks: open, calendar_next_two_weeks: coming, projects })}`,
+      tools: [...MEMORY_TOOLS, ...PLAN_TOOLS],
     };
   }
 
@@ -414,6 +512,29 @@ export class Staff {
 
   private async tool(name: string, args: any): Promise<unknown> {
     const { memory, files } = this.deps;
+    if (name === "list_events") {
+      const cal = this.deps.calendar;
+      if (!cal?.connected) return { error: "Google Calendar is not connected, so there are no events to read. Plan around the tasks instead." };
+      const from = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(args.from)) ? args.from + "T00:00" : args.from);
+      const to = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(args.to)) ? args.to + "T23:59" : args.to);
+      if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new Error("Give from and to as 2026-12-15 or 2026-12-15T15:00.");
+      return { events: (await cal.listEvents(from, to)).slice(0, 120).map((e) => ({ title: e.title, start: e.start, end: e.end, all_day: e.allDay || undefined })) };
+    }
+    if (name === "propose_task" || name === "propose_event") {
+      if (this.drafts.length >= MAX_PROPOSALS) throw new Error(`That is already ${MAX_PROPOSALS} suggestions, which is the most a plan may have.`);
+      const title = String(args.title ?? "").trim();
+      if (!title) throw new Error("A suggestion needs a title.");
+      if (name === "propose_task") {
+        const due = args.due ? parseWhen(args.due, "due") : null;
+        this.drafts.push({ kind: "task", title, when: due, args: { title, ...(due ? { due } : {}), ...(args.notes ? { notes: String(args.notes) } : {}) } });
+      } else {
+        const start = parseWhen(args.start, "start");
+        if (!start) throw new Error("An event needs a start.");
+        const end = args.end ? parseWhen(args.end, "end") : null;
+        this.drafts.push({ kind: "event", title, when: start, args: { title, start, ...(end ? { end } : {}), ...(args.description ? { description: String(args.description) } : {}) } });
+      }
+      return { proposed: true, so_far: this.drafts.length };
+    }
     const mem = (i: Item) => ({ id: i.id, category: i.category, title: i.title, content: clip(i.content, 1500), ...(i.notes.length ? { added_later: i.notes.map((n) => clip(n.text, 600)) } : {}) });
     if (name === "search_memory") {
       const hits = await memory.search(String(args.query ?? ""), { category: args.category, limit: 8 });

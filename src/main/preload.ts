@@ -12,7 +12,7 @@ const CHANNELS = [
   "focus:state", "focus:saveProject", "focus:removeProject", "focus:chooseApp", "focus:start", "focus:stop",
   "home:get", "home:save", "home:reset", "weather:get", "weather:search", "weather:setPlace", "weather:setUnits",
   "news:get", "news:suggested", "news:addFeed", "news:removeFeed", "news:open", "news:addTopic", "reader:open", "reader:bounds", "reader:back", "reader:forward", "reader:reload", "reader:external", "reader:close", "writing:get", "writing:add", "writing:addPath", "writing:remove", "staff:latestReview",
-  "staff:state", "staff:run", "staff:report", "staff:removeReport", "staff:saveReport", "programs:list", "programs:pin", "programs:open", "staff:setSchedule", "staff:chooseFile",
+  "staff:state", "staff:run", "staff:report", "staff:removeReport", "staff:saveReport", "staff:proposals", "staff:acceptProposals", "programs:list", "programs:pin", "programs:open", "staff:setSchedule", "staff:chooseFile",
   "tasks:list", "tasks:add", "tasks:update", "tasks:remove",
   "calendar:status", "calendar:setClient", "calendar:connect", "calendar:chooseKey", "calendar:connectService", "calendar:disconnect", "calendar:events", "calendar:deleteEvent", "calendar:open",
   "update:check", "update:install",

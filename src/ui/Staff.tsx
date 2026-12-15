@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type StaffId, type StaffReport, type StaffState } from "./api.ts";
+import { api, type StaffId, type Proposal, type StaffReport, type StaffState } from "./api.ts";
 import { Rich } from "./Rich.tsx";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -32,6 +32,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
   const [report, setReport] = useState<StaffReport | null>(null);
   const [ask, setAsk] = useState("");
   const [topic, setTopic] = useState("");
+  const [goal, setGoal] = useState("");
   const [open, setOpen] = useState<StaffId | null>("advisor");
   useEffect(() => {
     if (editorFile) setOpen("editor");
@@ -65,6 +66,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
     try {
       setReportId(await api.staffRun(id, req));
       if (id === "researcher") setTopic("");
+      if (id === "planner") setGoal("");
       if (id === "editor") {
         setAsk("");
         setEditorFile(null);
@@ -78,6 +80,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
     setReportId(null);
   };
   const researcher = state.members.find((m) => m.id === "researcher")!;
+  const plannerMember = state.members.find((m) => m.id === "planner")!;
   const save = async (id: number) => {
     try {
       await api.staffSaveReport(id);
@@ -144,6 +147,17 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
           {error?.who === "editor" && <div className="error" role="alert">{error.text}</div>}
         </section>
 
+        <section className={"staff-card" + (open === "planner" ? " open" : "")} aria-label="Planner">
+          {head(plannerMember, "P", "Nothing is added to your tasks or calendar by the Planner. Its suggestions appear under the report with tick boxes, and you add the ones you want.")}
+          {open === "planner" && (
+            <>
+              <textarea aria-label="What should the Planner plan?" rows={2} placeholder="e.g. Plan my week around writing, or Get the Fox novel draft done by March" value={goal} onChange={(e) => setGoal(e.target.value)} />
+              <button className="primary" disabled={busy("planner") || !goal.trim()} onClick={() => run("planner", { request: goal.trim() })}>{busy("planner") ? "Planning…" : "Ask the Planner"}</button>
+            </>
+          )}
+          {error?.who === "planner" && <div className="error" role="alert">{error.text}</div>}
+        </section>
+
         <section className={"staff-card" + (open === "researcher" ? " open" : "")} aria-label="Researcher">
           {head(researcher, "R", 'Your question is sent to the model service, which runs the web searches. Reports are kept here and are not added to your memories unless you press "Save to memory".')}
           {open === "researcher" && (
@@ -169,6 +183,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
             <div className="date">{state.members.find((m) => m.id === report.staff)?.name} · {when(report.created_at)}{report.scheduled ? " · scheduled" : ""}</div>
             {report.request && <div className="staff-asked">You asked: {report.request}</div>}
             <Rich text={report.content} />
+            <Proposals reportId={report.id} />
           </article>
         ) : (
           <section aria-label="Reports">
@@ -176,7 +191,7 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
             {!state.reports.length && <div className="note">No reports yet. Ask the Advisor for a review of your week, hand the Editor something you wrote, or give the Researcher a question.</div>}
             {state.reports.map((r) => (
               <button key={r.id} className={"staff-row" + (r.read ? "" : " unread")} onClick={() => setReportId(r.id)}>
-                <span className="staff-badge small" aria-hidden="true">{r.staff === "advisor" ? "A" : r.staff === "researcher" ? "R" : "E"}</span>
+                <span className="staff-badge small" aria-hidden="true">{r.staff === "advisor" ? "A" : r.staff === "researcher" ? "R" : r.staff === "planner" ? "P" : "E"}</span>
                 <span className="staff-row-title">{r.title}{!r.read && <span className="dot" aria-label="Not read yet" />}</span>
                 <span className="date">{when(r.created_at)}</span>
               </button>
@@ -185,6 +200,60 @@ export function StaffView({ editorFile, setEditorFile, openReport, onOpened }: P
         )}
       </div>
     </div>
+  );
+}
+
+const proposalWhen = (when: string | null) => {
+  if (!when) return "no date";
+  const dayOnly = /^\d{4}-\d{2}-\d{2}$/.test(when);
+  const d = new Date(dayOnly ? when + "T00:00" : when);
+  return d.toLocaleString(undefined, dayOnly ? { weekday: "short", month: "short", day: "numeric" } : { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
+
+/** The Planner's suggestions under its report: tick the ones you want and add them. Nothing is added otherwise. */
+export function Proposals({ reportId }: { reportId: number }) {
+  const [list, setList] = useState<Proposal[]>([]);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<string[]>([]);
+  useEffect(() => {
+    let stale = false;
+    void api.staffProposals(reportId).then((l) => {
+      if (stale) return;
+      setList(l);
+      setPicked(new Set(l.filter((p) => p.status === "pending").map((p) => p.id)));
+    });
+    return () => { stale = true; };
+  }, [reportId]);
+  if (!list.length) return null;
+  const pending = list.filter((p) => p.status === "pending");
+  const chosen = pending.filter((p) => picked.has(p.id));
+  const add = async () => {
+    setBusy(true);
+    try {
+      const res = await api.staffAcceptProposals(chosen.map((p) => p.id));
+      setList(res.proposals);
+      setProblems(res.problems);
+    } catch (e) {
+      setProblems([(e as Error).message]);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="proposals" aria-label="Suggested by the Planner">
+      <div className="proposals-title">Suggested ({pending.length ? "tick what you want, then add" : "all added"})</div>
+      {list.map((p) => (
+        <label key={p.id} className={"proposal" + (p.status === "added" ? " added" : "")}>
+          <input type="checkbox" disabled={p.status === "added" || busy} checked={p.status === "added" || picked.has(p.id)} onChange={(e) => { const next = new Set(picked); if (e.target.checked) next.add(p.id); else next.delete(p.id); setPicked(next); }} />
+          <span className="proposal-kind">{p.kind === "event" ? "Calendar" : "To-do"}</span>
+          <span className="proposal-title">{p.title}</span>
+          <span className="date">{p.status === "added" ? "Added" : proposalWhen(p.when)}</span>
+        </label>
+      ))}
+      {problems.map((t) => <div key={t} className="error" role="alert">{t}</div>)}
+      {pending.length > 0 && <button className="primary" disabled={busy || !chosen.length} onClick={add}>{busy ? "Adding…" : !chosen.length ? "Tick something to add" : `Add ${chosen.length} to my ${chosen.every((p) => p.kind === "event") ? "calendar" : chosen.every((p) => p.kind === "task") ? "tasks" : "tasks and calendar"}`}</button>}
+    </section>
   );
 }
 
@@ -212,6 +281,7 @@ export function ReportCard({ id, title }: { id: number; title: string }) {
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>
       </button>
       {open && report && <Rich text={report.content} />}
+      {open && report && <Proposals reportId={id} />}
       {open && report === null && <div className="note">This report was deleted.</div>}
     </div>
   );
