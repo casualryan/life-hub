@@ -4,6 +4,7 @@ import { cleanMinutes, Focus, planFocusWindows, type FocusSession } from "../cor
 import { GOOGLE, GoogleCalendar } from "../core/google.ts";
 import { addDatedToCalendar, registerPlannerUndo } from "../core/planner.ts";
 import type { CalEvent } from "../core/google.ts";
+import { AdBlock, COLLECT_DOM } from "../core/adblock.ts";
 import { app, BrowserWindow, WebContentsView, dialog, globalShortcut, ipcMain, Menu, safeStorage, screen, shell, Tray } from "electron";
 import { trayIcon } from "./icon.ts";
 import { spawn } from "node:child_process";
@@ -14,7 +15,7 @@ import { openDb, kvGet, kvSet } from "../core/db.ts";
 import { Memory } from "../core/memory.ts";
 import { Assistant } from "../core/assistant.ts";
 import { OpenAICompatibleEmbedder, OpenAIResponsesModel, transcribe } from "../core/llm.ts";
-import { activateApp, activateWindowScript, listOpenApps, parseWindowList, powershell, WindowLister, type OpenApp } from "../core/apps.ts";
+import { activateApp, activateWindowScript, SHOW_TASKBAR_SCRIPT, listOpenApps, parseWindowList, powershell, WindowLister, type OpenApp } from "../core/apps.ts";
 import { Changes } from "../core/changes.ts";
 import { Tidy } from "../core/tidy.ts";
 import { buildBriefing, briefingNote } from "../core/briefing.ts";
@@ -99,9 +100,14 @@ function getSettings(): Settings {
     version: app.getVersion(),
     startWithWindows: kvGet(db, "startWithWindows") === "1",
     stripIcons: kvGet(db, "stripIcons") === "1",
+    readerAdblock: kvGet(db, "readerAdblock") !== "0",
+    readerDark: kvGet(db, "readerDark") === "1",
+    backdrop: kvGet(db, "backdrop") === "1",
+    backdropGap: backdropGap(),
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
     captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
     hotkeyProblem,
+    backdropProblem,
   };
 }
 
@@ -320,9 +326,43 @@ function readerState() {
   try {
     host = new URL(wc.getURL()).host.replace(/^www\./, "");
   } catch {}
-  return { url: wc.getURL(), host, title: wc.getTitle(), loading: wc.isLoading(), canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward() };
+  return { url: wc.getURL(), host, title: wc.getTitle(), loading: wc.isLoading(), canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward(), blocked: adsBlocked, adblock: !adblockOn() ? "off" : adblock.ready ? "on" : adblock.problem ? "failed" : "loading" };
 }
 const readerChanged = (problem?: string) => mainWindow?.webContents.send("reader:state", readerState(), problem ?? null);
+
+// Ad blocking and dark mode for the reader.
+const adblockLists = process.env.LIFEHUB_ADBLOCK_LISTS?.split(","); // automated tests point this at a stand-in
+const adblock = new AdBlock(join(dataDir, "adblock-rules.bin"), adblockLists);
+const adblockOn = () => kvGet(db, "readerAdblock") !== "0";
+let adsBlocked = 0;
+let readerChangeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Turns a page dark by inverting it, then turning pictures and video back. Skipped on pages that are dark already. */
+const DARK_CSS = `html { filter: invert(0.92) hue-rotate(180deg) !important; background: #fff !important; }
+img, picture, video, canvas, iframe, embed, object, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+picture img, [style*="background-image"] img { filter: none !important; }`;
+const IS_LIGHT = `(() => {
+  const lum = (el) => { if (!el) return null; const m = getComputedStyle(el).backgroundColor.match(/[\d.]+/g); if (!m || (m.length > 3 && Number(m[3]) < 0.5)) return null; return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255; };
+  const l = lum(document.body) ?? lum(document.documentElement) ?? 1;
+  return l > 0.5;
+})()`;
+async function dressPage(wc: Electron.WebContents) {
+  const url = wc.getURL();
+  if (!isWeb(url)) return;
+  try {
+    if (adblockOn() && adblock.ready) {
+      const css = adblock.hideCss(url);
+      if (css) await wc.insertCSS(css, { cssOrigin: "user" });
+      const hideSeen = async () => {
+        if (wc.isDestroyed() || wc.getURL() !== url) return;
+        const more = adblock.hideCss(url, await wc.executeJavaScript(COLLECT_DOM));
+        if (more) await wc.insertCSS(more, { cssOrigin: "user" });
+      };
+      await hideSeen();
+      setTimeout(() => void hideSeen().catch(() => {}), 2500); // ads that arrive late
+    }
+    if (kvGet(db, "readerDark") === "1" && (await wc.executeJavaScript(IS_LIGHT))) await wc.insertCSS(DARK_CSS, { cssOrigin: "user" });
+  } catch {}
+}
 
 function closeReader() {
   const view = reader;
@@ -343,18 +383,30 @@ function openReader(url: string) {
     ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
     ses.setPermissionCheckHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
+    ses.webRequest.onBeforeRequest((details, done) => {
+      const page = reader?.webContents.getURL() ?? "";
+      if (adblockOn() && adblock.blocks(details.url, details.resourceType, page)) {
+        adsBlocked++;
+        // Pages can make hundreds of ad requests; tell the window about the count now and then, not each time.
+        readerChangeTimer ??= setTimeout(() => { readerChangeTimer = null; readerChanged(); }, 400);
+        return done({ cancel: true });
+      }
+      done({});
+    });
     const view = (reader = new WebContentsView({ webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } }));
     view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); // the window says where it goes once its frame is drawn
     view.setBackgroundColor("#ffffff");
     const wc = view.webContents;
     // Links that want a new window open in this one; anything that is not a web page is refused.
     wc.setWindowOpenHandler(({ url: next }) => {
-      if (isWeb(next)) void wc.loadURL(next);
+      if (isWeb(next) && !(adblockOn() && adblock.blocksPopup(next, wc.getURL()))) void wc.loadURL(next);
       return { action: "deny" };
     });
     wc.on("will-navigate", (e, next) => {
       if (!isWeb(next)) e.preventDefault();
     });
+    wc.on("did-start-navigation", (_e, _url, inPage, isMainFrame) => { if (isMainFrame && !inPage) adsBlocked = 0; });
+    wc.on("dom-ready", () => void dressPage(wc));
     for (const event of ["did-start-loading", "did-stop-loading", "did-navigate", "did-navigate-in-page", "page-title-updated"] as const) wc.on(event as any, () => readerChanged());
     wc.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {
       if (isMainFrame && code !== -3) readerChanged(`This page could not be loaded (${description || code}).`);
@@ -367,7 +419,10 @@ function openReader(url: string) {
     });
     mainWindow.contentView.addChildView(view);
   }
-  void reader.webContents.loadURL(url).catch(() => {});
+  const view = reader;
+  // The first page waits a moment for the ad-blocking rules, so it does not load unprotected.
+  const rules = adblockOn() ? Promise.race([adblock.load(), new Promise((r) => setTimeout(r, adblock.ready ? 0 : 6000))]) : Promise.resolve();
+  void rules.then(() => { if (reader === view) void view.webContents.loadURL(url).catch(() => {}); readerChanged(); });
   readerChanged();
 }
 
@@ -613,6 +668,15 @@ const handlers: Record<string, Handler> = {
     if (typeof s.toggleHotkey === "string") kvSet(db, "toggleHotkey", s.toggleHotkey.trim());
     if (typeof s.captureHotkey === "string") kvSet(db, "captureHotkey", s.captureHotkey.trim());
     if (typeof s.stripIcons === "boolean") kvSet(db, "stripIcons", s.stripIcons ? "1" : "0");
+    if (typeof s.readerAdblock === "boolean" || typeof s.readerDark === "boolean") {
+      if (typeof s.readerAdblock === "boolean") kvSet(db, "readerAdblock", s.readerAdblock ? "1" : "0");
+      if (typeof s.readerDark === "boolean") kvSet(db, "readerDark", s.readerDark ? "1" : "0");
+      reader?.webContents.reload(); // an open page picks the change up straight away
+    }
+    if (typeof s.backdrop === "boolean") {
+      kvSet(db, "backdrop", s.backdrop ? "1" : "0");
+      void syncBackdrop();
+    }
     if (typeof s.startWithWindows === "boolean") {
       kvSet(db, "startWithWindows", s.startWithWindows ? "1" : "0");
       applyLoginItem();
@@ -840,6 +904,14 @@ const handlers: Record<string, Handler> = {
     setTimeout(() => app.quit(), 1500);
     return { installer, started: true };
   },
+  "backdrop:restore": async () => {
+    kvSet(db, "backdrop", "0");
+    raised = false;
+    taskbarHidden = false;
+    await windowsDo("show");
+    kvSet(db, "taskbarHidden", "0");
+    return getSettings();
+  },
   "window:minimize": () => mainWindow?.minimize(),
   "window:toggleFullscreen": () => mainWindow?.setFullScreen(!mainWindow.isFullScreen()),
   // With a tray icon the app keeps running so the shortcuts still work; "Quit" lives in the tray menu.
@@ -892,11 +964,100 @@ function showMain() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  if (backdropWanted()) mainWindow.moveTop();
+}
+
+// ---- backdrop mode ---------------------------------------------------------------
+// Life Hub as the main screen's backdrop: Windows' own taskbar is hidden there, and Life Hub
+// stays behind other windows even when clicked. Everything is undone when Life Hub is hidden,
+// minimized or quit, and the helper puts the taskbar back by itself if Life Hub ever dies.
+const backdropLog: string[] = []; // what the automated test "did to Windows"
+(globalThis as any).lifehubBackdrop = backdropLog;
+const backdropWanted = () => kvGet(db, "backdrop") === "1";
+let taskbarHidden = false;
+let raised = false; // brought to the front on purpose (the show/hide shortcut); stays there until you leave it
+let backdropProblem: string | null = null;
+
+/** How much of the main screen's bottom edge Windows keeps free for its taskbar. */
+function backdropGap(): number {
+  try {
+    const d = screen.getPrimaryDisplay();
+    const gap = d.bounds.y + d.bounds.height - (d.workArea.y + d.workArea.height);
+    return gap > 0 && gap <= 160 ? gap : 0;
+  } catch {
+    return 0;
+  }
+}
+function mainHwnd(): number {
+  const b = mainWindow!.getNativeWindowHandle();
+  return b.length >= 8 ? Number(b.readBigUInt64LE()) : b.readUInt32LE();
+}
+async function windowsDo(what: "hide" | "show" | "keep" | "back"): Promise<void> {
+  if (process.env.LIFEHUB_FAKE_APPS) return void backdropLog.push(what);
+  if (process.platform !== "win32") return;
+  if (what === "hide") {
+    if ((await windowLister.taskbar(false)) !== "hidden") throw new Error("Windows did not let Life Hub hide its taskbar.");
+  } else if (what === "show") {
+    try {
+      await windowLister.taskbar(true);
+    } catch {
+      await powershell(SHOW_TASKBAR_SCRIPT); // the helper is not answering; do it the slow way
+    }
+  } else if (what === "keep") await windowLister.keepTaskbarHidden();
+  else if (mainWindow && !mainWindow.isDestroyed()) await windowLister.sendToBack(mainHwnd());
+}
+/** Makes Windows match the setting and what the Life Hub window is doing right now. */
+async function syncBackdrop(): Promise<void> {
+  const want = backdropWanted() && !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized();
+  try {
+    if (want !== taskbarHidden) {
+      if (want) kvSet(db, "taskbarHidden", "1"); // noted first, so a crash right now is still repaired at the next start
+      await windowsDo(want ? "hide" : "show");
+      taskbarHidden = want;
+      if (!want) kvSet(db, "taskbarHidden", "0");
+    }
+    if (want && !raised) await windowsDo("back");
+    backdropProblem = null;
+  } catch (e) {
+    backdropProblem = (e as Error).message;
+    if (want) {
+      // Could not set it up: switch the mode off and make sure the taskbar is there.
+      kvSet(db, "backdrop", "0");
+      taskbarHidden = false;
+      await windowsDo("show").catch(() => {});
+      kvSet(db, "taskbarHidden", "0");
+    }
+  }
+}
+function watchBackdrop(win: BrowserWindow) {
+  win.on("focus", () => {
+    if (taskbarHidden && !raised) void windowsDo("back").catch(() => {});
+  });
+  win.on("blur", () => {
+    if (!raised) return;
+    raised = false;
+    if (taskbarHidden) void windowsDo("back").catch(() => {});
+  });
+  for (const event of ["show", "hide", "minimize", "restore"] as const) win.on(event as any, () => void syncBackdrop());
+  setInterval(() => {
+    if (taskbarHidden) void windowsDo("keep").catch(() => {});
+  }, 2000);
 }
 
 /** The overlay flip: in front and focused → tuck away; anything else → bring to front. */
 function toggleMain() {
   if (!mainWindow) return;
+  if (taskbarHidden) {
+    // As the backdrop, the shortcut lifts Life Hub over everything, or lets it sink back.
+    if (raised && mainWindow.isFocused()) {
+      raised = false;
+      void windowsDo("back").catch(() => {});
+    } else {
+      raised = true;
+      showMain();
+    }
+    return;
+  }
   if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) mainWindow.minimize();
   else showMain();
 }
@@ -987,6 +1148,9 @@ function createWindow() {
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false },
   }));
   win.on("closed", () => (mainWindow = null));
+  watchBackdrop(win);
+  win.once("ready-to-show", () => void syncBackdrop());
+  win.webContents.once("did-finish-load", () => void syncBackdrop());
   win.loadFile(join(__dirname, "..", "dist", "index.html"));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) void shell.openExternal(url);
@@ -1005,7 +1169,15 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", showMain);
   app.on("will-quit", () => globalShortcut.unregisterAll());
-  app.on("before-quit", () => {
+  let taskbarRestored = false;
+  app.on("before-quit", (e) => {
+    if ((taskbarHidden || kvGet(db, "taskbarHidden") === "1") && !taskbarRestored) {
+      // Put Windows' taskbar back before going; quitting waits for it (a few seconds at most).
+      e.preventDefault();
+      taskbarRestored = true;
+      void Promise.race([windowsDo("show").then(() => kvSet(db, "taskbarHidden", "0")), new Promise((r) => setTimeout(r, 4000))]).catch(() => {}).finally(() => app.quit());
+      return;
+    }
     if (focusRun && !focusRun.ending) focus.endSession(focusRun.session.id, false);
     windowLister.stop();
   });
@@ -1014,6 +1186,8 @@ if (!app.requestSingleInstanceLock()) {
     // The app's own pages may use the microphone (for dictation) and nothing else.
     session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === "media" && wc.getURL().startsWith("file:")));
     session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && !!wc?.getURL().startsWith("file:"));
+    // If Life Hub was killed last time while the taskbar was hidden, put it back first.
+    if (kvGet(db, "taskbarHidden") === "1") void windowsDo("show").then(() => { if (!taskbarHidden) kvSet(db, "taskbarHidden", "0"); }).catch(() => {});
     createWindow();
     createTray();
     registerHotkeys();

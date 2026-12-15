@@ -207,7 +207,7 @@ export function App() {
         {petuniaOpen && <Chat ui={ui} version={version} onDataChanged={refresh} onOpenItem={openItem} onOpenSettings={() => setShowSettings(true)} />}
       </div>
 
-      <AppsStrip iconsOnly={settings?.stripIcons ?? false} />
+      <AppsStrip iconsOnly={settings?.stripIcons ?? false} minHeight={settings?.backdrop ? settings.backdropGap : 0} />
 
       {showSettings && settings && (
         <SettingsDialog settings={settings} startAt={showSettings} onClose={() => setShowSettings(false)} onSaved={(s) => { setSettings(s); refresh(); }} />

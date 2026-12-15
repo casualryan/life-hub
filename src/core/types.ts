@@ -134,6 +134,13 @@ export interface Settings {
   startWithWindows: boolean;
   /** The strip of open programs shows icons only, grouped per program. */
   stripIcons: boolean;
+  readerAdblock: boolean;
+  readerDark: boolean;
+  /** Life Hub as the main screen's backdrop (Windows' taskbar hidden, Life Hub behind other windows). */
+  backdrop: boolean;
+  /** Height Windows keeps free for its taskbar at the bottom of the main screen. */
+  backdropGap: number;
+  backdropProblem: string | null;
   /** Keyboard shortcut that shows or hides Life Hub from anywhere. Empty = off. */
   toggleHotkey: string;
   /** Keyboard shortcut that opens the quick-capture box from anywhere. Empty = off. */

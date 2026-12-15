@@ -98,6 +98,9 @@ namespace LifeHub {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int cmd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -143,6 +146,52 @@ namespace LifeHub {
       return found.ToString();
     }
 
+    // ---- backdrop mode: Windows' own taskbar hidden on the main screen, Life Hub kept behind other windows ----
+    public static bool HidByUs = false;
+
+    public static string Taskbar(bool show) {
+      IntPtr t = FindWindow("Shell_TrayWnd", null);
+      if (t == IntPtr.Zero) return "none";
+      if (show) { ShowWindow(t, 8); HidByUs = false; }
+      else { ShowWindow(t, 0); HidByUs = true; }
+      return IsWindowVisible(t) ? "shown" : "hidden";
+    }
+
+    static bool IsDesktop(IntPtr h) {
+      StringBuilder cls = new StringBuilder(64);
+      GetClassName(h, cls, 64);
+      string c = cls.ToString();
+      return c == "Progman" || (c == "WorkerW" && IsWindowVisible(h));
+    }
+
+    // Sends a window to the back without taking the keyboard away from it. If that put it
+    // under the desktop itself, lifts it to just above the desktop.
+    public static string Bottom(long handle) {
+      IntPtr h = new IntPtr(handle);
+      if (!IsWindow(h)) return "gone";
+      SetWindowPos(h, new IntPtr(1), 0, 0, 0, 0, 0x0013);
+      IntPtr desk = IntPtr.Zero;
+      IntPtr p = GetWindow(h, 3);
+      for (int i = 0; i < 3000 && p != IntPtr.Zero; i++) {
+        if (IsDesktop(p)) desk = p;
+        p = GetWindow(p, 3);
+      }
+      if (desk != IntPtr.Zero) {
+        IntPtr above = GetWindow(desk, 3);
+        if (above != IntPtr.Zero && above != h) SetWindowPos(h, above, 0, 0, 0, 0, 0x0013);
+        return "lifted";
+      }
+      return "ok";
+    }
+
+    // Windows puts its taskbar back now and then; hide it again if so.
+    public static string Keep() {
+      IntPtr t = FindWindow("Shell_TrayWnd", null);
+      if (t == IntPtr.Zero) return "none";
+      if (HidByUs && IsWindowVisible(t)) { ShowWindow(t, 0); return "rehidden"; }
+      return IsWindowVisible(t) ? "shown" : "hidden";
+    }
+
     public static string Activate(long handle) {
       IntPtr h = new IntPtr(handle);
       if (!IsWindow(h)) return "gone";
@@ -159,16 +208,23 @@ export const HELPER_SCRIPT = [
   `Add-Type -TypeDefinition @'${WINDOWS_CSHARP}
 '@`,
   "[Console]::Out.WriteLine('ready')",
+  "try {",
   "while ($true) {",
   "  $line = [Console]::In.ReadLine()",
   "  if ($null -eq $line) { break }",
   "  try {",
-  "    if ($line -eq 'list') { [Console]::Out.Write([LifeHub.Wins]::List()) }",
+  "    if ($line -eq 'taskbar hide') { [Console]::Out.WriteLine([LifeHub.Wins]::Taskbar($false)) }",
+  "    elseif ($line -eq 'taskbar show') { [Console]::Out.WriteLine([LifeHub.Wins]::Taskbar($true)) }",
+  "    elseif ($line -eq 'keep') { [Console]::Out.WriteLine([LifeHub.Wins]::Keep()) }",
+  "    elseif ($line -match '^bottom (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::Bottom([long]$Matches[1])) }",
+  "    elseif ($line -eq 'list') { [Console]::Out.Write([LifeHub.Wins]::List()) }",
   "    elseif ($line -match '^activate (\\d+)$') { [Console]::Out.WriteLine([LifeHub.Wins]::Activate([long]$Matches[1])) }",
   "    else { [Console]::Out.WriteLine('error unknown request') }",
   "  } catch { [Console]::Out.WriteLine('error ' + ($_.Exception.Message -replace '\\s+', ' ')) }",
   "  [Console]::Out.WriteLine('<<end>>')",
   "}",
+  // If Life Hub goes away for any reason while the taskbar is hidden, put it back.
+  "} finally { if ([LifeHub.Wins]::HidByUs) { [void][LifeHub.Wins]::Taskbar($true) } }",
 ].join("\n");
 
 /** Turns the helper's lines into the list for the strip. */
@@ -293,6 +349,22 @@ export class WindowLister {
     return (await this.ask(`activate ${hwnd}`))[0] ?? "gone";
   }
 
+  /** Hides or shows Windows' own taskbar on the main screen. Answers "hidden", "shown" or "none". */
+  async taskbar(show: boolean): Promise<string> {
+    return (await this.ask(show ? "taskbar show" : "taskbar hide"))[0] ?? "none";
+  }
+
+  /** Hides the taskbar again if Windows brought it back. */
+  async keepTaskbarHidden(): Promise<string> {
+    return (await this.ask("keep"))[0] ?? "none";
+  }
+
+  /** Sends a window behind all others without taking the keyboard from it. */
+  async sendToBack(hwnd: number): Promise<string> {
+    if (!Number.isSafeInteger(hwnd) || hwnd <= 0) throw new Error("Unknown window.");
+    return (await this.ask(`bottom ${hwnd}`))[0] ?? "gone";
+  }
+
   stop(): void {
     this.proc?.kill();
     this.proc = null;
@@ -310,3 +382,9 @@ export function activateWindowScript(hwnd: number): string {
     "if ([LH.Win]::IsIconic($h)) { [void][LH.Win]::ShowWindowAsync($h, 9) }; [void][LH.Win]::SetForegroundWindow($h)"
   );
 }
+
+/** A one-off script that puts Windows' taskbar back; the last resort if the helper cannot run. */
+export const SHOW_TASKBAR_SCRIPT =
+  'Add-Type -Namespace LH -Name Bar -MemberDefinition \'[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); ' +
+  '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);\'; ' +
+  "$t = [LH.Bar]::FindWindow('Shell_TrayWnd', [NullString]::Value); if ($t -ne [IntPtr]::Zero) { [void][LH.Bar]::ShowWindow($t, 8) }";

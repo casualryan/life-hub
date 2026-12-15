@@ -263,10 +263,12 @@ export function startMockLlm(port = 0) {
       const stories = req.url === "/games.xml" ? [["New chess engine beats old chess engine", "chess", 1800_000]] : [["Quarry reopens after 10 years", "quarry", 3_600_000], ["Council votes on rock tax", "tax", 7_200_000]];
       return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>${req.url === "/games.xml" ? "Game Gazette" : "Quarry Town Gazette"}</title>${stories.map(([t, slug, ago]) => `<item><title>${t}</title><link>${at}/article/${slug}</link><pubDate>${new Date(Date.now() - ago).toUTCString()}</pubDate></item>`).join("")}</channel></rss>`);
     }
+    if (req.url === "/adlist.txt") return res.end("/ads/banner-ad.js\n##.ad-box\n");
+    if (req.url === "/ads/banner-ad.js") { res.setHeader("content-type", "text/javascript"); return res.end("document.title = 'AD LOADED';"); }
     if (req.url.startsWith("/article/")) {
       res.setHeader("content-type", "text/html");
       const slug = req.url.split("/").pop();
-      return res.end(`<!doctype html><title>Story: ${slug}</title><h1>Story about ${slug}</h1><p><a id="next" href="/article/followup">Follow-up</a></p><p><a id="bad" href="file:///etc/passwd">Bad link</a></p>`);
+      return res.end(`<!doctype html><title>Story: ${slug}</title><body style="background:#fff"><script src="/ads/banner-ad.js"></script><div class="ad-box" id="adbox">BUY ROCKS</div><h1>Story about ${slug}</h1><p><a id="next" href="/article/followup">Follow-up</a></p><p><a id="bad" href="file:///etc/passwd">Bad link</a></p>`);
     }
     if (req.url === "/v1/audio/transcriptions") {
       // Speech-to-text stand-in: checks the upload looks right, then "hears" a fixed sentence.

@@ -11,6 +11,10 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [dictationModel, setDictationModel] = useState(settings.dictationModel);
   const [startWithWindows, setStartWithWindows] = useState(settings.startWithWindows);
   const [stripIcons, setStripIcons] = useState(settings.stripIcons);
+  const [readerAdblock, setReaderAdblock] = useState(settings.readerAdblock);
+  const [readerDark, setReaderDark] = useState(settings.readerDark);
+  const [backdrop, setBackdrop] = useState(settings.backdrop);
+  const [backdropNote, setBackdropNote] = useState<string | null>(null);
   const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
   const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
   const [overlayNote, setOverlayNote] = useState<{ ok: boolean; text: string } | null>(settings.hotkeyProblem ? { ok: false, text: settings.hotkeyProblem } : null);
@@ -206,6 +210,19 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
         </section>
 
         <section aria-label="Overlay">
+          <h3>Reader</h3>
+          <p className="hint">The reader is where news stories open inside Life Hub.</p>
+          <div className="form">
+            <label className="check">
+              <input type="checkbox" checked={readerAdblock} onChange={(e) => { setReaderAdblock(e.target.checked); void api.setSettings({ readerAdblock: e.target.checked }).then(onSaved); }} />
+              Block ads and trackers
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={readerDark} onChange={(e) => { setReaderDark(e.target.checked); void api.setSettings({ readerDark: e.target.checked }).then(onSaved); }} />
+              Dark mode (turns light pages dark; pictures and video keep their colours)
+            </label>
+          </div>
+
           <h3>Overlay</h3>
           <p className="hint">These shortcuts work from anywhere in Windows, even while another program is in front. Closing the window keeps Life Hub running next to the clock; right-click its icon there to quit.</p>
           <div className="form">
@@ -217,6 +234,22 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
               <input type="checkbox" checked={stripIcons} onChange={(e) => { setStripIcons(e.target.checked); void saveOverlay({ stripIcons: e.target.checked }); }} />
               Show open programs as icons only (one icon per program; click it to pick a window)
             </label>
+            <label className="check">
+              <input type="checkbox" checked={backdrop} onChange={async (e) => {
+                const on = e.target.checked;
+                setBackdrop(on);
+                const s = await api.setSettings({ backdrop: on });
+                onSaved(s);
+                setBackdrop(s.backdrop);
+                setBackdropNote(s.backdropProblem ? `Backdrop mode could not be turned on: ${s.backdropProblem}` : null);
+              }} />
+              Backdrop mode: hide the Windows taskbar on the main screen and keep Life Hub behind other windows
+            </label>
+            <p className="hint">While this is on, clicking Life Hub no longer covers your other windows, and the "Show or hide" shortcut below lifts Life Hub over everything until you click elsewhere. The Windows taskbar returns whenever Life Hub is minimized, closed or quit. The Windows key still opens the Start menu.</p>
+            <div className="row wrap">
+              <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdrop(false); setBackdropNote("The Windows taskbar is back and backdrop mode is off."); }}>Bring back the Windows taskbar</button>
+              {backdropNote && <span className="note" role="status">{backdropNote}</span>}
+            </div>
             <label>Show or hide Life Hub
               <input value={toggleHotkey} onChange={(e) => setToggleHotkey(e.target.value)} placeholder="Off" />
             </label>

@@ -20,6 +20,7 @@ mkdirSync(join(filesHome, "Stories", "Fox novel"), { recursive: true });
 writeFileSync(join(filesHome, "Stories", "Fox novel", "Chapter 7 draft.txt"), "Frank leveled up from 1 to 3 after the fight at the quarry.");
 writeFileSync(join(filesHome, "Stories", "ideas.md"), "# Ideas\n\n- Mars taqueria\n- Sidekick dog");
 writeFileSync(join(filesHome, "taxes-2026.pdf"), "%PDF");
+writeFileSync(join(filesHome, "zz-holiday.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC", "base64"));
 // A small Scrivener project, as Scrivener 3 lays it out on disk.
 const scriv = join(filesHome, "Stories", "Rock Hero.scriv");
 mkdirSync(join(scriv, "Files", "Data", "D1"), { recursive: true });
@@ -38,7 +39,7 @@ const serviceKeyFile = join(mkdtempSync(join(tmpdir(), "lifehub-e2e-key-")), "ke
 writeFileSync(serviceKeyFile, JSON.stringify({ type: "service_account", client_email: "life-hub@test-project.iam.gserviceaccount.com", private_key: robotKeys.privateKey.export({ type: "pkcs8", format: "pem" }) }));
 mock.state.google.service = { email: "life-hub@test-project.iam.gserviceaccount.com", publicKey: robotKeys.publicKey.export({ type: "spki", format: "pem" }), sharedCalendar: null, readOnly: false };
 const launch = () =>
-  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
+  electron.launch({ args: [".", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.env.SHOT_SCALE ? [`--force-device-scale-factor=${process.env.SHOT_SCALE}`] : [])], env: { ...process.env, LIFEHUB_DATA_DIR: dataDir, LIFEHUB_BACKUP_DIR: backupDir, LIFEHUB_FILES_HOME: filesHome, LIFEHUB_FOCUS_MINUTE_MS: "1500", LIFEHUB_WEATHER_BASE: mock.url.replace(/\/v1$/, "/weather"), LIFEHUB_WRITING_PICK: scriv, LIFEHUB_FOCUS_APP: "C:\\Program Files\\Scrivener3\\Scrivener.exe", LIFEHUB_SERVICE_KEY: serviceKeyFile, LIFEHUB_GOOGLE_BASE: mock.url.replace(/\/v1$/, "/google"), LIFEHUB_FAKE_APPS: FAKE_APPS, LIFEHUB_ADBLOCK_LISTS: mock.url.replace(/\/v1$/, "/adlist.txt"), LIFEHUB_UPDATE_API: mock.url.replace(/\/v1$/, ""), LIFEHUB_WINDOWED: "1" } });
 
 let app = await launch();
 let page = await app.firstWindow();
@@ -474,6 +475,13 @@ await inReader("document.getElementById('next').click()");
 await readerBox.getByText("Story: followup").waitFor();
 await readerBox.getByRole("button", { name: "Back" }).click();
 await readerBox.getByText("Story: quarry").waitFor();
+// Ads: the ad script was never fetched, the ad box is hidden, and the bar says so.
+assert.ok(!mock.hits.includes("/ads/banner-ad.js"), "the ad script must not be fetched");
+await readerBox.getByText("1 blocked").waitFor();
+await page.waitForFunction(() => true);
+for (let i = 0; i < 40 && (await inReader("getComputedStyle(document.getElementById('adbox')).display")) !== "none"; i++) await new Promise((r) => setTimeout(r, 100));
+assert.equal(await inReader("getComputedStyle(document.getElementById('adbox')).display"), "none");
+assert.equal(await inReader("getComputedStyle(document.documentElement).filter"), "none");
 await shot("28-reader.png");
 await readerBox.getByRole("button", { name: "Close" }).click();
 await readerBox.waitFor({ state: "detached" });
@@ -551,6 +559,52 @@ assert.equal((await app.evaluate(() => globalThis.lifehubActivated)).at(-1), 502
 await strip.getByRole("button", { name: "opera: 2 windows" }).click();
 await page.keyboard.press("Escape");
 await strip.getByRole("menu").waitFor({ state: "detached" });
+
+// Reader settings: dark mode darkens a light page; ad blocking can be switched off.
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByLabel(/Dark mode/).check();
+await page.getByLabel("Block ads and trackers").uncheck();
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
+await tab("Home");
+await widget("News").getByRole("button", { name: /Quarry reopens after 10 years/ }).click();
+await readerBox.getByText("Story: quarry").waitFor();
+for (let i = 0; i < 40 && !/invert/.test(await inReader("getComputedStyle(document.documentElement).filter")); i++) await new Promise((r) => setTimeout(r, 100));
+assert.match(await inReader("getComputedStyle(document.documentElement).filter"), /invert/);
+assert.equal(await inReader("getComputedStyle(document.getElementById('adbox')).display"), "block");
+assert.ok(mock.hits.includes("/ads/banner-ad.js"), "with blocking off the page loads as it is");
+assert.equal(await readerBox.getByText(/blocked/).count(), 0);
+await readerBox.getByRole("button", { name: "Close" }).click();
+await readerBox.waitFor({ state: "detached" });
+await page.getByRole("button", { name: "Settings" }).click();
+await page.getByLabel("Block ads and trackers").check();
+await page.getByLabel(/Dark mode/).uncheck();
+
+// Backdrop mode: hides the Windows taskbar, keeps Life Hub at the back, and can always be undone.
+const windowsLog = () => app.evaluate(() => globalThis.lifehubBackdrop.slice());
+assert.deepEqual(await windowsLog(), []);
+await page.getByLabel(/Backdrop mode/).check();
+for (let i = 0; i < 40 && (await windowsLog()).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+assert.deepEqual((await windowsLog()).slice(0, 2), ["hide", "back"]);
+await app.evaluate(({ app }) => app.emit("lifehub:toggle")); // the shortcut lifts Life Hub; it must not hide it
+assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Life Hub").isMinimized()), false);
+await shot("30-backdrop-setting.png");
+await page.getByRole("button", { name: "Bring back the Windows taskbar" }).click();
+await page.getByText("The Windows taskbar is back and backdrop mode is off.").waitFor();
+assert.equal((await windowsLog()).at(-1), "show");
+assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), false);
+await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
+
+// A picture's preview can be blown up over the window and put away by clicking outside it.
+await tab("Files");
+await page.getByRole("option", { name: /zz-holiday\.png/ }).click();
+await page.getByRole("button", { name: "Enlarge picture" }).click();
+const big = page.getByRole("dialog", { name: /zz-holiday\.png, enlarged/ });
+await big.waitFor();
+await shot("31-picture-enlarged.png");
+await big.locator("img").click(); // on the picture itself: stays open
+await big.waitFor();
+await big.locator("img").click({ position: { x: 5, y: 300 } }); // beside it: closes
+await big.waitFor({ state: "detached" });
 
 // Overlay: shortcuts are saved, quick capture reaches Petunia and the main window updates by itself.
 await page.getByRole("button", { name: "Settings" }).click();

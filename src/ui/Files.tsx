@@ -33,6 +33,13 @@ export function FilesView({ onContext, version, onAskEditor }: Props) {
   const [found, setFound] = useState<{ results: FileEntry[]; complete: boolean } | null>(null);
   const [selected, setSelected] = useState<FileEntry | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    if (!zoomed) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setZoomed(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [zoomed]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -65,6 +72,7 @@ export function FilesView({ onContext, version, onAskEditor }: Props) {
 
   useEffect(() => {
     setPreview(null);
+    setZoomed(false);
     if (!selected || (selected.isDir && !/\.scriv$/i.test(selected.name))) return;
     let stale = false;
     api.previewFile(selected.path).then((p) => { if (!stale) setPreview(p); });
@@ -162,13 +170,36 @@ export function FilesView({ onContext, version, onAskEditor }: Props) {
                 <button className="ghost outlined" onClick={() => api.revealFile(selected.path)}>Show in Windows Explorer</button>
                 {preview?.kind === "text" && /\.(docx|rtf|txt|md|pdf|scriv|fountain)$/i.test(selected.name) && <button className="ghost outlined" title="Get feedback on this from the Editor" onClick={() => onAskEditor(selected.path)}>Ask the Editor</button>}
               </div>
-              {preview?.kind === "image" && <img className="preview-img" src={preview.dataUrl} alt={`Preview of ${selected.name}`} />}
+              {preview?.kind === "image" && (
+                <div className="preview-img-wrap">
+                  <img className="preview-img" src={preview.dataUrl} alt={`Preview of ${selected.name}`} onDoubleClick={() => setZoomed(true)} />
+                  <button className="preview-zoom" aria-label="Enlarge picture" title="Enlarge" onClick={() => setZoomed(true)}>
+                    <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" /></svg>
+                  </button>
+                </div>
+              )}
               {preview?.kind === "text" && <pre className="preview-text">{preview.text}{preview.truncated ? "\n\n… (the rest is not shown)" : ""}</pre>}
               {preview?.kind === "none" && preview.reason && <div className="note">{preview.reason}</div>}
             </aside>
           )}
         </div>
       </div>
+      {zoomed && preview?.kind === "image" && selected && (
+        <div className="lightbox" role="dialog" aria-label={`${selected.name}, enlarged`} onClick={() => setZoomed(false)}>
+          <img
+            src={preview.dataUrl} alt={selected.name}
+            onClick={(e) => {
+              // The picture is fitted inside this box; a click on the picture itself keeps it open, a click beside it closes.
+              const img = e.currentTarget, box = img.getBoundingClientRect();
+              const scale = Math.min(box.width / (img.naturalWidth || 1), box.height / (img.naturalHeight || 1));
+              const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+              const x = e.clientX - box.left - (box.width - w) / 2, y = e.clientY - box.top - (box.height - h) / 2;
+              if (x >= 0 && x <= w && y >= 0 && y <= h) e.stopPropagation();
+            }}
+          />
+          <button className="lightbox-close" aria-label="Close enlarged picture" autoFocus onClick={() => setZoomed(false)}>✕</button>
+        </div>
+      )}
     </div>
   );
 }

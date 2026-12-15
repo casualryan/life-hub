@@ -4,7 +4,7 @@ import { api, type OpenAppInfo } from "./api.ts";
 const keyOf = (a: OpenAppInfo) => (a.hwnd ? `w${a.hwnd}` : `p${a.pid}`);
 
 /** A slim bar of the windows that are open in Windows; click one to switch to it. */
-export function AppsStrip({ iconsOnly }: { iconsOnly: boolean }) {
+export function AppsStrip({ iconsOnly, minHeight = 0 }: { iconsOnly: boolean; minHeight?: number }) {
   const [apps, setApps] = useState<OpenAppInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export function AppsStrip({ iconsOnly }: { iconsOnly: boolean }) {
       groups.set(k, [...(groups.get(k) ?? []), a]);
     }
     return (
-      <nav className="apps-strip icons" aria-label="Open programs" ref={bar}>
+      <nav className="apps-strip icons" aria-label="Open programs" ref={bar} style={minHeight ? { minHeight } : undefined}>
         <div className="strip-items">
           {[...groups].map(([k, wins]) => (
             <div key={k} className="strip-group">
@@ -83,7 +83,7 @@ export function AppsStrip({ iconsOnly }: { iconsOnly: boolean }) {
     );
   }
   return (
-    <nav className="apps-strip" aria-label="Open programs" ref={bar}>
+    <nav className="apps-strip" aria-label="Open programs" ref={bar} style={minHeight ? { minHeight } : undefined}>
       <span className="strip-label">Open</span>
       <div className="strip-items">
         {apps.map((a) => (

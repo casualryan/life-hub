@@ -19,7 +19,7 @@ import type { Place as WeatherPlace, Weather } from "../core/weather.ts";
 import type { Feed, NewsItem, NewsResult } from "../core/news.ts";
 import type { WritingProgress } from "../core/writing.ts";
 export type { Feed, LayoutItem, NewsItem, NewsResult, Weather, WeatherPlace, WidgetInfo, WritingProgress };
-export interface ReaderState { url: string; host: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean }
+export interface ReaderState { url: string; host: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; blocked: number; adblock: "on" | "off" | "loading" | "failed" }
 export interface HomeState { layout: LayoutItem[]; widgets: WidgetInfo[] }
 import type { Place } from "../core/types.ts";
 import type { Action, BackupStatus, Briefing, ChatMessage, Entry, Item, LinkedItem, SearchHit, Settings, Suggestion, UiContext } from "../core/types.ts";
@@ -100,6 +100,7 @@ export const api = {
   newsAddTopic: (subject: string) => call<Feed[]>("news:addTopic", subject),
   readerOpen: (url: string) => call<void>("reader:open", url),
   readerBounds: (rect: { x: number; y: number; width: number; height: number }) => call<void>("reader:bounds", rect),
+  backdropRestore: () => call<Settings>("backdrop:restore"),
   readerDo: (what: "back" | "forward" | "reload" | "external" | "close") => call<void>("reader:" + what),
   newsRemoveFeed: (url: string) => call<Feed[]>("news:removeFeed", url),
   newsOpen: (url: string) => call<void>("news:open", url),

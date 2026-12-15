@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
 import { checkForUpdate, compareVersions, downloadUpdate } from "../src/core/update.ts";
-import { activateApp, activateScript, activateWindowScript, HELPER_SCRIPT, listOpenApps, parseHelperList, parseWindowList, WindowLister } from "../src/core/apps.ts";
+import { activateApp, activateScript, activateWindowScript, powershell, SHOW_TASKBAR_SCRIPT, HELPER_SCRIPT, listOpenApps, parseHelperList, parseWindowList, WindowLister } from "../src/core/apps.ts";
 import { transcribe } from "../src/core/llm.ts";
 import { Tasks } from "../src/core/tasks.ts";
 import { appLabel, cleanMinutes, Focus, planFocusWindows } from "../src/core/focus.ts";
@@ -1163,6 +1163,14 @@ describe("apps strip: every window", () => {
     expect(Array.isArray(list)).toBe(true);
     for (const w of list) expect(w.hwnd > 0 && w.title.length > 0).toBe(true);
     expect(await lister.activate(999_999_999)).toBe("gone");
+    // Backdrop mode's requests: hide the taskbar (if this machine shows one), keep it hidden, put it back.
+    expect(await lister.sendToBack(999_999_999)).toBe("gone");
+    const hid = await lister.taskbar(false);
+    console.log("taskbar hide on this machine:", hid);
+    expect(["hidden", "none"]).toContain(hid);
+    expect(["hidden", "none"]).toContain(await lister.keepTaskbarHidden());
+    expect(["shown", "none"]).toContain(await lister.taskbar(true));
+    await powershell(SHOW_TASKBAR_SCRIPT); // the last-resort script must at least run
     expect(lister.usable).toBe(true);
     lister.stop();
   });

@@ -38,6 +38,8 @@ export function Reader() {
           <div className="reader-title" title={state.url}>
             <b>{state.host || "Loading…"}</b>{state.title && state.title !== state.url ? <span> · {state.title}</span> : null}{state.loading ? <span className="reader-loading"> · loading…</span> : null}
           </div>
+          {state.adblock === "on" && <span className="reader-blocked" title="Requests to ad and tracking servers that were refused on this page">{state.blocked} blocked</span>}
+          {state.adblock === "failed" && <span className="reader-blocked warn" title="The ad-blocking rules could not be downloaded. Life Hub will try again next time.">Ad blocking unavailable</span>}
           <button className="ghost outlined" onClick={() => api.readerDo("external")}>Open in browser</button>
           <button className="primary" autoFocus onClick={() => api.readerDo("close")}>Close</button>
         </div>

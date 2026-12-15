@@ -13,3 +13,5 @@ Life Hub is a personal desktop app. It has no server of its own and its author c
 - **No tracking.** No analytics, advertising or telemetry.
 
 Questions: open an issue at https://github.com/casualryan/life-hub/issues
+
+The reader's ad blocking uses public filter lists (EasyList, EasyPrivacy and uBlock Origin's lists). Life Hub downloads them from GitHub every few days and keeps them on this PC; nothing about the pages you read is sent anywhere by the blocker.
