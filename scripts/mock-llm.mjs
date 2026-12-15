@@ -242,6 +242,7 @@ export function startMockLlm(port = 0) {
   const state = { release: null, google: { events: [], nextId: 1, challenges: new Map(), accessTokens: new Set(), serviceTokens: new Set(), service: null, refreshToken: "rt-1", tokenRequests: [] } };
   const installer = Buffer.from("MZ stand-in installer " + "x".repeat(5000));
   const hits = [];
+  const agents = [];
   const server = http.createServer((req, res) => {
     hits.push(req.url);
     if (req.url.startsWith("/google/")) return fakeGoogle(req, res, state.google);
@@ -264,8 +265,9 @@ export function startMockLlm(port = 0) {
       return res.end(`<?xml version="1.0"?><rss version="2.0"><channel><title>${req.url === "/games.xml" ? "Game Gazette" : "Quarry Town Gazette"}</title>${stories.map(([t, slug, ago]) => `<item><title>${t}</title><link>${at}/article/${slug}</link><pubDate>${new Date(Date.now() - ago).toUTCString()}</pubDate></item>`).join("")}</channel></rss>`);
     }
     if (req.url === "/adlist.txt") return res.end("/ads/banner-ad.js\n##.ad-box\n");
-    if (req.url === "/ads/banner-ad.js") { res.setHeader("content-type", "text/javascript"); return res.end("document.title = 'AD LOADED';"); }
+    if (req.url === "/ads/banner-ad.js") { res.setHeader("content-type", "text/javascript"); return res.end("window.adLoaded = true;"); }
     if (req.url.startsWith("/article/")) {
+      agents.push(req.headers["user-agent"] ?? "");
       res.setHeader("content-type", "text/html");
       const slug = req.url.split("/").pop();
       return res.end(`<!doctype html><title>Story: ${slug}</title><body style="background:#fff"><script src="/ads/banner-ad.js"></script><div class="ad-box" id="adbox">BUY ROCKS</div><h1>Story about ${slug}</h1><p><a id="next" href="/article/followup">Follow-up</a></p><p><a id="bad" href="file:///etc/passwd">Bad link</a></p>`);
@@ -301,7 +303,7 @@ export function startMockLlm(port = 0) {
       res.end(JSON.stringify({ error: { message: "not found" } }));
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, hits, state, url: `http://127.0.0.1:${server.address().port}/v1` })));
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, hits, agents, state, url: `http://127.0.0.1:${server.address().port}/v1` })));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

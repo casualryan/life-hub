@@ -102,7 +102,7 @@ function getSettings(): Settings {
     stripIcons: kvGet(db, "stripIcons") === "1",
     readerAdblock: kvGet(db, "readerAdblock") !== "0",
     readerDark: kvGet(db, "readerDark") === "1",
-    backdrop: kvGet(db, "backdrop") === "1",
+    backdrop: false,
     backdropGap: backdropGap(),
     toggleHotkey: kvGet(db, "toggleHotkey") ?? DEFAULT_TOGGLE_HOTKEY,
     captureHotkey: kvGet(db, "captureHotkey") ?? DEFAULT_CAPTURE_HOTKEY,
@@ -383,6 +383,8 @@ function openReader(url: string) {
     ses.setPermissionRequestHandler((_wc, _permission, done) => done(false));
     ses.setPermissionCheckHandler(() => false);
     ses.on("will-download", (e) => e.preventDefault());
+    // Look like the ordinary browser this is. Sites such as Google News turn away anything that names itself differently.
+    ses.setUserAgent(ses.getUserAgent().replace(/ (Electron|life-?hub|Life Hub)\/\S+/gi, ""));
     ses.webRequest.onBeforeRequest((details, done) => {
       const page = reader?.webContents.getURL() ?? "";
       if (adblockOn() && adblock.blocks(details.url, details.resourceType, page)) {
@@ -672,10 +674,6 @@ const handlers: Record<string, Handler> = {
       if (typeof s.readerAdblock === "boolean") kvSet(db, "readerAdblock", s.readerAdblock ? "1" : "0");
       if (typeof s.readerDark === "boolean") kvSet(db, "readerDark", s.readerDark ? "1" : "0");
       reader?.webContents.reload(); // an open page picks the change up straight away
-    }
-    if (typeof s.backdrop === "boolean") {
-      kvSet(db, "backdrop", s.backdrop ? "1" : "0");
-      void syncBackdrop();
     }
     if (typeof s.startWithWindows === "boolean") {
       kvSet(db, "startWithWindows", s.startWithWindows ? "1" : "0");
@@ -973,7 +971,9 @@ function showMain() {
 // minimized or quit, and the helper puts the taskbar back by itself if Life Hub ever dies.
 const backdropLog: string[] = []; // what the automated test "did to Windows"
 (globalThis as any).lifehubBackdrop = backdropLog;
-const backdropWanted = () => kvGet(db, "backdrop") === "1";
+// Switched off: on a real PC (v0.1.29) the window flashed and could not be brought forward. Pushing a
+// window back after Windows has raised it is not reliable; this needs a different approach before it returns.
+const backdropWanted = () => false;
 let taskbarHidden = false;
 let raised = false; // brought to the front on purpose (the show/hide shortcut); stays there until you leave it
 let backdropProblem: string | null = null;
@@ -1187,6 +1187,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(permission === "media" && wc.getURL().startsWith("file:")));
     session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === "media" && !!wc?.getURL().startsWith("file:"));
     // If Life Hub was killed last time while the taskbar was hidden, put it back first.
+    kvSet(db, "backdrop", "0");
     if (kvGet(db, "taskbarHidden") === "1") void windowsDo("show").then(() => { if (!taskbarHidden) kvSet(db, "taskbarHidden", "0"); }).catch(() => {});
     createWindow();
     createTray();

@@ -579,19 +579,13 @@ await page.getByRole("button", { name: "Settings" }).click();
 await page.getByLabel("Block ads and trackers").check();
 await page.getByLabel(/Dark mode/).uncheck();
 
-// Backdrop mode: hides the Windows taskbar, keeps Life Hub at the back, and can always be undone.
-const windowsLog = () => app.evaluate(() => globalThis.lifehubBackdrop.slice());
-assert.deepEqual(await windowsLog(), []);
-await page.getByLabel(/Backdrop mode/).check();
-for (let i = 0; i < 40 && (await windowsLog()).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
-assert.deepEqual((await windowsLog()).slice(0, 2), ["hide", "back"]);
-await app.evaluate(({ app }) => app.emit("lifehub:toggle")); // the shortcut lifts Life Hub; it must not hide it
-assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Life Hub").isMinimized()), false);
-await shot("30-backdrop-setting.png");
+// Backdrop mode is switched off for now; the repair button still puts the taskbar back.
+assert.equal(await page.getByLabel(/Backdrop mode/).count(), 0);
 await page.getByRole("button", { name: "Bring back the Windows taskbar" }).click();
-await page.getByText("The Windows taskbar is back and backdrop mode is off.").waitFor();
-assert.equal((await windowsLog()).at(-1), "show");
-assert.equal(await page.getByLabel(/Backdrop mode/).isChecked(), false);
+await page.getByText("The Windows taskbar has been told to show itself.").waitFor();
+assert.deepEqual(await app.evaluate(() => globalThis.lifehubBackdrop.slice()), ["show"]);
+// The reader calls itself an ordinary browser.
+assert.ok(!/Electron|life-?hub/i.test(mock.agents.at(-1) ?? "x Electron"), mock.agents.at(-1));
 await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
 
 // A picture's preview can be blown up over the window and put away by clicking outside it.

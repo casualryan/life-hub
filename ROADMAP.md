@@ -12,6 +12,7 @@ Things asked for and not built yet, in the order they came up. Each is to be dis
 ## For later discussion (asked 15 December 2026)
 
 - **Games inside Life Hub**, such as chess and minesweeper.
+- **Life Hub as the backdrop of the main screen** (covering the Windows taskbar, staying behind other windows). A first attempt in v0.1.29 flashed badly and was switched off in v0.1.30. Needs a different method (stopping Windows from raising the window in the first place, which takes a small native add-on) and testing on a real PC.
 - **Right-click menus** inside Life Hub.
 
 ## Smaller gaps

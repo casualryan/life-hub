@@ -13,7 +13,6 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
   const [stripIcons, setStripIcons] = useState(settings.stripIcons);
   const [readerAdblock, setReaderAdblock] = useState(settings.readerAdblock);
   const [readerDark, setReaderDark] = useState(settings.readerDark);
-  const [backdrop, setBackdrop] = useState(settings.backdrop);
   const [backdropNote, setBackdropNote] = useState<string | null>(null);
   const [toggleHotkey, setToggleHotkey] = useState(settings.toggleHotkey);
   const [captureHotkey, setCaptureHotkey] = useState(settings.captureHotkey);
@@ -234,20 +233,8 @@ export function SettingsDialog({ settings, startAt, onClose, onSaved }: { settin
               <input type="checkbox" checked={stripIcons} onChange={(e) => { setStripIcons(e.target.checked); void saveOverlay({ stripIcons: e.target.checked }); }} />
               Show open programs as icons only (one icon per program; click it to pick a window)
             </label>
-            <label className="check">
-              <input type="checkbox" checked={backdrop} onChange={async (e) => {
-                const on = e.target.checked;
-                setBackdrop(on);
-                const s = await api.setSettings({ backdrop: on });
-                onSaved(s);
-                setBackdrop(s.backdrop);
-                setBackdropNote(s.backdropProblem ? `Backdrop mode could not be turned on: ${s.backdropProblem}` : null);
-              }} />
-              Backdrop mode: hide the Windows taskbar on the main screen and keep Life Hub behind other windows
-            </label>
-            <p className="hint">While this is on, clicking Life Hub no longer covers your other windows, and the "Show or hide" shortcut below lifts Life Hub over everything until you click elsewhere. The Windows taskbar returns whenever Life Hub is minimized, closed or quit. The Windows key still opens the Start menu.</p>
             <div className="row wrap">
-              <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdrop(false); setBackdropNote("The Windows taskbar is back and backdrop mode is off."); }}>Bring back the Windows taskbar</button>
+              <button className="ghost outlined" onClick={async () => { const s = await api.backdropRestore(); onSaved(s); setBackdropNote("Done. The Windows taskbar has been told to show itself."); }} title="Use this if the Windows taskbar on your main screen has gone missing">Bring back the Windows taskbar</button>
               {backdropNote && <span className="note" role="status">{backdropNote}</span>}
             </div>
             <label>Show or hide Life Hub
